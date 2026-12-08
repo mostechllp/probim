@@ -13,57 +13,70 @@ L.Icon.Default.mergeOptions({
     'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
 });
 
+// ✅ Helper: safely coerce any value to a finite number
+const toNum = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+};
+
 const MapView = ({ latitude, longitude, address }) => {
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
   const markerRef = useRef(null);
 
-  useEffect(() => {
-    if (!latitude || !longitude) return;
+  const lat = toNum(latitude);
+  const lng = toNum(longitude);
 
-    // Initialize map once
+  useEffect(() => {
+    // ✅ Guard: only run when both coords are valid numbers
+    if (lat === null || lng === null) return;
+    if (!mapContainerRef.current) return;
+
     if (!mapRef.current) {
-      mapRef.current = L.map(mapContainerRef.current).setView(
-        [latitude, longitude],
-        15
-      );
+      mapRef.current = L.map(mapContainerRef.current).setView([lat, lng], 15);
 
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '© OpenStreetMap contributors',
       }).addTo(mapRef.current);
     }
 
-    // Update map view
-    mapRef.current.setView([latitude, longitude], 15);
+    mapRef.current.setView([lat, lng], 15);
 
-    // Remove old marker
     if (markerRef.current) {
       markerRef.current.remove();
     }
 
-    // Add new marker
-    markerRef.current = L.marker([latitude, longitude])
+    markerRef.current = L.marker([lat, lng])
       .addTo(mapRef.current)
       .bindPopup(address || 'Your location')
       .openPopup();
 
     return () => {
-      // Cleanup on unmount
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
       }
     };
-  }, [latitude, longitude, address]);
+  }, [lat, lng, address]);
+
+  // ✅ Render fallback when coords are invalid
+  if (lat === null || lng === null) {
+    return (
+      <div
+        style={{ height: '300px', width: '100%', borderRadius: '8px' }}
+        className="mt-4 flex items-center justify-center bg-gray-100 dark:bg-gray-800 text-gray-500 text-sm"
+      >
+        <i className="fas fa-map-marker-slash mr-2"></i>
+        Location coordinates unavailable
+      </div>
+    );
+  }
 
   return (
     <div
       ref={mapContainerRef}
-      style={{
-        height: '300px',
-        width: '100%',
-        borderRadius: '8px',
-      }}
+      style={{ height: '300px', width: '100%', borderRadius: '8px' }}
       className="mt-4"
     />
   );
