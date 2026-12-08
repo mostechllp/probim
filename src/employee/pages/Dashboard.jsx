@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import {
@@ -135,11 +135,55 @@ const isValidTimeZone = (tz) => {
   }
 };
 
+const toISODate = (v) => {
+  if (!v) return null;
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`; // DD/MM/YYYY
+  return null;
+};
+
 const formatOffset = (mins) => {
   const sign = mins >= 0 ? "+" : "-";
   const h = String(Math.floor(Math.abs(mins) / 60)).padStart(2, "0");
   const m = String(Math.abs(mins) % 60).padStart(2, "0");
   return `${sign}${h}:${m}`;
+};
+
+// Parses a punch time into a real instant.
+// - ISO with Z / offset  → used as is
+// - "YYYY-MM-DD HH:mm:ss" (no offset) → wall-clock time in `tz`
+// - "HH:mm[:ss]" → combined with fallbackDate, wall-clock in `tz`
+const parsePunchTime = (value, fallbackDate, tz) => {
+  if (!value || typeof value !== "string") return null;
+  const s = value.trim();
+
+  if (/T.*(Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  let y, mo, d, h, mi, sec;
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (m) {
+    [, y, mo, d, h, mi, sec] = m;
+  } else {
+    m = s.match(/^(\d{2}):(\d{2})(?::(\d{2}))?$/);
+    if (!m || !fallbackDate) return null;
+    [y, mo, d] = fallbackDate.split("-");
+    [, h, mi, sec] = m;
+  }
+
+  const wallAsUTC = Date.UTC(+y, +mo - 1, +d, +h, +mi, +(sec || 0));
+  // two passes so DST boundaries resolve correctly
+  const off1 = getZonedNow(tz, new Date(wallAsUTC)).offsetMinutes;
+  const off2 = getZonedNow(
+    tz,
+    new Date(wallAsUTC - off1 * 60000),
+  ).offsetMinutes;
+  return new Date(wallAsUTC - off2 * 60000);
 };
 
 export const getInitials = (name) => {
@@ -711,9 +755,35 @@ const Dashboard = () => {
     return isActuallyPunchedIn ? "Punch Out" : "Punch In";
   };
 
+  const displayPunchTime = punchInTimeFromApi || todayAttendance.punch_in_time;
+
+  const attendanceDateStr =
+    toISODate(
+      todayAttendance.log_date ||
+        todayAttendance.date ||
+        todayAttendance.attendance_date ||
+        displayPunchTime, // "2026-12-08 09:34:45" → 2026-12-08
+    ) || toISODate(dashboardData?.attendance_history?.[0]?.log_date);
+
+  const punchTz =
+    [
+      todayAttendance?.punch_in_timezone,
+      todayAttendance?.punch_in_location?.punch_in_timezone,
+      todayAttendance?.timezone,
+    ].find((t) => t && isValidTimeZone(t)) ||
+    Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  const todayStr = getZonedNow(punchTz).dateStr; // e.g. 2026-12-08
+
+  const isPreviousDayAttendance =
+    !!attendanceDateStr && attendanceDateStr < todayStr;
+
   const getStatusDisplay = () => {
     if (isActuallyPunchedIn) {
       return { text: "Punched In ✓", color: "text-green-500" };
+    }
+    if (isPreviousDayAttendance) {
+      return { text: "Not Punched In", color: "text-red-500" };
     }
     if (todayAttendance.punched_out === true) {
       return { text: "Punched Out ✓", color: "text-blue-500" };
@@ -722,7 +792,46 @@ const Dashboard = () => {
   };
 
   const statusDisplay = getStatusDisplay();
-  const displayPunchTime = punchInTimeFromApi || todayAttendance.punch_in_time;
+
+  const displayDate = new Date(
+    `${attendanceDateStr || todayStr}T12:00:00`,
+  ).toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+
+  // Not punched in today, only an older record is present
+  const noPunchToday = isPreviousDayAttendance && !isActuallyPunchedIn;
+
+  // ─── PUNCH-IN TIMER ────────────────────────────────────────────────────
+  const punchInDate = useMemo(
+    () =>
+      parsePunchTime(displayPunchTime, attendanceDateStr || todayStr, punchTz),
+    [displayPunchTime, attendanceDateStr, todayStr, punchTz],
+  );
+
+  const [elapsed, setElapsed] = useState("00:00:00");
+
+  useEffect(() => {
+    if (!isActuallyPunchedIn || !punchInDate) {
+      setElapsed("00:00:00");
+      return;
+    }
+    const tick = () => {
+      const total = Math.floor(
+        Math.max(0, Date.now() - punchInDate.getTime()) / 1000,
+      );
+      const h = String(Math.floor(total / 3600)).padStart(2, "0");
+      const m = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
+      const s = String(total % 60).padStart(2, "0");
+      setElapsed(`${h}:${m}:${s}`);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [isActuallyPunchedIn, punchInDate]);
 
   // Get priority badge color
   const getPriorityColor = (priority) => {
@@ -752,38 +861,35 @@ const Dashboard = () => {
     }
   };
 
-  // Helper function to normalize location data from different formats
+  // ✅ Safe numeric coercion
+  const toNum = (v) => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = typeof v === "number" ? v : parseFloat(v);
+    return Number.isFinite(n) ? n : null;
+  };
+
   const normalizeLocation = (locationData) => {
     if (!locationData) return null;
 
-    if (locationData.latitude && locationData.longitude) {
-      return {
-        latitude: parseFloat(locationData.latitude),
-        longitude: parseFloat(locationData.longitude),
-        address:
-          locationData.address ||
-          `${locationData.latitude}, ${locationData.longitude}`,
-      };
-    }
+    const lat = toNum(locationData.latitude ?? locationData.punch_in_latitude);
+    const lng = toNum(
+      locationData.longitude ??
+        locationData.punch_in_longitude ??
+        locationData.punch_out_longitude,
+    );
 
-    if (locationData.punch_in_latitude || locationData.latitude) {
-      return {
-        latitude: parseFloat(
-          locationData.punch_in_latitude || locationData.latitude,
-        ),
-        longitude: parseFloat(
-          locationData.punch_in_longitude || locationData.longitude,
-        ),
-        address:
-          locationData.punch_in_address ||
-          locationData.address ||
-          "Location recorded",
-      };
-    }
+    if (lat === null || lng === null) return null;
 
-    return null;
+    return {
+      latitude: lat,
+      longitude: lng,
+      address:
+        locationData.address ||
+        locationData.punch_in_address ||
+        locationData.punch_out_address ||
+        `${lat}, ${lng}`,
+    };
   };
-
   // Admin graphs handlers
   const handleNavigate = (route) => {
     const basePath = "/employee";
@@ -987,24 +1093,27 @@ const Dashboard = () => {
   const missedPunchIns = getMissedPunchIns();
 
   const normalizeDate = (d) => {
-  if (!d) return "";
-  const parsed = new Date(d);
-  if (!isNaN(parsed.getTime())) return parsed.toISOString().split("T")[0];
-  // try DD/MM/YYYY
-  const parts = String(d).split("/");
-  if (parts.length === 3) {
-    const iso = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
-    if (!isNaN(iso.getTime())) return iso.toISOString().split("T")[0];
-  }
-  return "";
-};
+    if (!d) return "";
+    const parsed = new Date(d);
+    if (!isNaN(parsed.getTime())) return parsed.toISOString().split("T")[0];
+    // try DD/MM/YYYY
+    const parts = String(d).split("/");
+    if (parts.length === 3) {
+      const iso = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
+      if (!isNaN(iso.getTime())) return iso.toISOString().split("T")[0];
+    }
+    return "";
+  };
 
-const handleSendMissedPunchRequest = (date) => {
-  const normalized = normalizeDate(date);
-  if (!normalized) { showToastMessage("Invalid date", "error"); return; }
-  setSelectedMissedDate(normalized);
-  setShowMissedPunchModal(true);
-};
+  const handleSendMissedPunchRequest = (date) => {
+    const normalized = normalizeDate(date);
+    if (!normalized) {
+      showToastMessage("Invalid date", "error");
+      return;
+    }
+    setSelectedMissedDate(normalized);
+    setShowMissedPunchModal(true);
+  };
 
   const handleMissedPunchModalClose = () => {
     setShowMissedPunchModal(false);
@@ -1421,8 +1530,8 @@ const handleSendMissedPunchRequest = (date) => {
                 `${selectedMapLocation.latitude}, ${selectedMapLocation.longitude}`}
             </p>
             <MapView
-              latitude={parseFloat(selectedMapLocation.latitude)}
-              longitude={parseFloat(selectedMapLocation.longitude)}
+              latitude={Number(selectedMapLocation.latitude)}
+              longitude={Number(selectedMapLocation.longitude)}
               address={selectedMapLocation.address}
             />
             <div className="mt-4 flex justify-end">
@@ -1497,30 +1606,67 @@ const handleSendMissedPunchRequest = (date) => {
       {/* Punch Card */}
       <div className="punch-card bg-[var(--surface)] border border-[var(--border)] rounded-xl p-3 flex flex-col md:flex-row justify-between items-center gap-3 mb-4">
         <div className="punch-stats flex gap-6 md:gap-8 flex-wrap justify-center">
+          {/* Date */}
           <div className="punch-item text-center">
             <div className="punch-label text-[10px] text-[var(--muted)]">
               Date
             </div>
             <div className="punch-value text-sm font-semibold text-[var(--text)]">
-              {currentDate.split(",")[0]}
+              {displayDate}
             </div>
-          </div>
-          {/* In the Punch Card section - around line where punch-in time is displayed */}
-          <div className="punch-item text-center">
-            <div className="punch-label text-[10px] text-[var(--muted)]">
-              Punch In
-            </div>
-            <div
-              className={`punch-value text-xl font-bold ${isActuallyPunchedIn ? "text-green-500" : "text-[var(--text)]"}`}
-            >
-              {formatPunchTime(displayPunchTime, todayAttendance?.timezone)}
-            </div>
-            {todayAttendance?.timezone && (
-              <div className="text-[8px] text-[var(--muted)] mt-0.5">
-                ({todayAttendance.timezone})
+            {isPreviousDayAttendance && (
+              <div className="mt-0.5 inline-block px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+                {noPunchToday ? "Last record · Previous day" : "Previous day"}
               </div>
             )}
           </div>
+
+          {/* Punch In */}
+          <div className="punch-item text-center">
+            <div className="punch-label text-[10px] text-[var(--muted)]">
+              {noPunchToday ? "Last Punch In" : "Punch In"}
+            </div>
+            <div
+              className={`punch-value text-xl font-bold ${
+                isActuallyPunchedIn ? "text-green-500" : "text-[var(--text)]"
+              } ${noPunchToday ? "opacity-60" : ""}`}
+            >
+              {punchInDate
+                ? punchInDate.toLocaleTimeString("en-US", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: true,
+                    timeZone: punchTz,
+                  })
+                : "00:00"}
+            </div>
+            {punchInDate && (
+              <div className="text-[8px] text-[var(--muted)] mt-0.5">
+                ({punchTz})
+              </div>
+            )}
+          </div>
+
+          {/* Timer (always visible, runs only when punched in) */}
+          <div className="punch-item text-center">
+            <div className="punch-label text-[10px] text-[var(--muted)]">
+              {isActuallyPunchedIn && isPreviousDayAttendance
+                ? "Running since"
+                : "Working Time"}
+            </div>
+            <div
+              className={`punch-value text-xl font-bold font-mono tabular-nums ${
+                !isActuallyPunchedIn
+                  ? "text-[var(--muted)]"
+                  : isPreviousDayAttendance
+                    ? "text-amber-500"
+                    : "text-green-500"
+              }`}
+            >
+              {elapsed}
+            </div>
+          </div>
+
           <div className="punch-item text-center">
             <div className="punch-label text-[10px] text-[var(--muted)]">
               Status

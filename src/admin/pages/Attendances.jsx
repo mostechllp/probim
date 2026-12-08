@@ -150,7 +150,7 @@ const Attendances = () => {
     dispatch(
       fetchAttendanceRecords({
         page: 1,
-        per_page: 1000,
+        per_page: 2000,
         month: monthParam,
       }),
     );
