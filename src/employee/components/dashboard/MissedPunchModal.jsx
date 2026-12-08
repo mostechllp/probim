@@ -402,8 +402,8 @@ const MissedPunchModal = ({ isOpen, onClose, selectedDate, onSuccess }) => {
           const lng = parseFloat(punchLocation.longitude);
           if (Number.isFinite(lat) && Number.isFinite(lng)) {
             const locationData = {
-              latitude: Number(latitude),
-              longitude: Number(longitude),
+              latitude: lat,
+              longitude: lng,
               address: punchLocation.address || "Unknown location",
               work_location:
                 punchLocation.work_location ||
