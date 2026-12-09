@@ -16,7 +16,6 @@ const isValidPunch = (value) => value && value !== "-" && value.trim() !== "";
 // FIXED: Improved extractAttendanceRecords function - PRESERVES EXACT STATUS
 const extractAttendanceRecords = (response) => {
   try {
-
     let attendanceData = [];
     let meta = {};
 
@@ -88,10 +87,22 @@ const extractAttendanceRecords = (response) => {
         }
       }
 
+      const attendanceRowId = record.id ?? idx;
+      const employeePk =
+        record.employee_id ?? // top-level if present (41)
+        record.user?.employee?.id ?? // nested (41)
+        null;
+      const userId =
+        record.user_id ?? // top-level (60)
+        record.userid ?? // (60)
+        record.user?.id ?? // nested (60)
+        null;
+
       return {
-        id: record.employee_id || record.userid || record.id || idx,
-        employee_id: record.employee_id || record.userid || record.id || idx,
-        user_id: record.userid || record.user_id || record.user?.id || null,
+        id: attendanceRowId, // ✅ attendance PK (100)
+        attendance_id: attendanceRowId, // clearer alias
+        employee_id: employeePk, // ✅ 41 or null — never the row id
+        user_id: userId,
         employeeName: employeeName,
         name: employeeName,
         employee_name: employeeName,
@@ -355,6 +366,223 @@ export const fetchAttendanceStats = createAsyncThunk(
   },
 );
 
+// ==================== FETCH SINGLE ATTENDANCE ====================
+export const fetchAttendanceById = createAsyncThunk(
+  "attendance/fetchById",
+  async (id, { rejectWithValue }) => {
+    try {
+      const response = await apiClient.get(`/admin/attendance/${id}`);
+
+      // Unwrap the response into a plain record object
+      const raw = response.data?.data?.data ?? response.data?.data ?? response.data;
+
+      if (!raw || typeof raw !== "object") {
+        return rejectWithValue("Invalid attendance response");
+      }
+
+      // Normalise into the same shape as list records so the modal can consume it
+      const employeeName =
+        raw.name ||
+        raw.employee_name ||
+        raw.employeeName ||
+        (raw.user
+          ? `${raw.user.employee?.first_name || ""} ${raw.user.employee?.last_name || ""}`.trim() ||
+            raw.user.username
+          : "") ||
+        (raw.employee
+          ? `${raw.employee.first_name || ""} ${raw.employee.last_name || ""}`.trim()
+          : "") ||
+        `Employee #${raw.employee_id || raw.user_id || raw.id}`;
+
+      const attendanceRowId = raw.id ?? null;
+
+      const employeePk =
+        raw.employee_id ??
+        raw.employee?.id ??
+        raw.user?.employee?.id ??
+        null;
+
+      const userId =
+        raw.user_id ??
+        raw.userid ??
+        raw.user?.id ??
+        null;
+
+      const punchIn =
+        raw.punch_in && raw.punch_in !== "-" ? raw.punch_in : "--";
+      const punchOut =
+        raw.punch_out && raw.punch_out !== "-" ? raw.punch_out : "--";
+
+      let date = raw.date || raw.log_date || raw.attendance_date || "-";
+      // Normalise YYYY-MM-DD → DD/MM/YYYY (same as list records)
+      if (date && date.includes("-") && date !== "-") {
+        const parts = date.split("-");
+        if (parts.length === 3) {
+          date = `${parts[2]}/${parts[1]}/${parts[0]}`;
+        }
+      }
+
+      // Resolve location (may be nested or flat)
+      const location =
+        raw.location && typeof raw.location === "object"
+          ? raw.location
+          : raw.punch_in_latitude || raw.punch_in_longitude
+            ? {
+                latitude: parseFloat(
+                  raw.punch_in_latitude ?? raw.latitude ?? 0,
+                ),
+                longitude: parseFloat(
+                  raw.punch_in_longitude ?? raw.longitude ?? 0,
+                ),
+                address:
+                  raw.punch_in_address ?? raw.address ?? "Unknown location",
+                work_location:
+                  raw.work_location ??
+                  raw.punch_in_work_location ??
+                  null,
+                timezone: raw.timezone ?? null,
+                timezone_offset_minutes:
+                  raw.timezone_offset_minutes ?? null,
+              }
+            : null;
+
+      // Project times
+      const projectTimes = Array.isArray(raw.project_times)
+        ? raw.project_times.map((pt) => ({
+            project_id: pt.project_id ?? pt.project?.id ?? pt.id,
+            time_minutes:
+              pt.time_minutes ?? pt.minutes ?? pt.duration_minutes ?? 0,
+          }))
+        : [];
+
+      return {
+        ...raw,
+        id: attendanceRowId,
+        attendance_id: attendanceRowId,
+        employee_id: employeePk,
+        user_id: userId,
+        employeeName,
+        name: employeeName,
+        employee_name: employeeName,
+        department:
+          raw.department ||
+          raw.user?.department?.name ||
+          raw.employee?.department?.name ||
+          "-",
+        designation:
+          raw.designation ||
+          raw.user?.designation?.name ||
+          "-",
+        company:
+          raw.company || raw.user?.company?.name || "N/A",
+        date,
+        log_date: date,
+        attendance_date: date,
+        punch_in: punchIn,
+        punch_out: punchOut,
+        punchIn,
+        punchOut,
+        worked_hours: raw.worked_hours ?? raw.working_hours ?? 0,
+        working_hours: raw.worked_hours ?? raw.working_hours ?? 0,
+        status: raw.status || raw.attendance_status || "Absent",
+        raw_status: raw.status || raw.attendance_status,
+        reason: raw.reason ?? raw.notes ?? "",
+        location,
+        timezone: raw.timezone ?? location?.timezone ?? null,
+        timezone_offset_minutes:
+          raw.timezone_offset_minutes ??
+          location?.timezone_offset_minutes ??
+          null,
+        project_times: projectTimes,
+        raw,
+      };
+    } catch (error) {
+      if (error.response?.data?.errors) {
+        const msgs = Object.values(error.response.data.errors).flat();
+        return rejectWithValue(msgs.join(", "));
+      }
+      return rejectWithValue(handleApiError(error));
+    }
+  },
+);
+
+// ==================== MANUAL ATTENDANCE THUNKS ====================
+
+export const createManualAttendance = createAsyncThunk(
+  "attendance/createManual",
+  async (data, { rejectWithValue }) => {
+    try {
+      // Build payload; send everything the modal collected
+      const payload = {
+        employee_id: data.employee_id,
+        user_id: data.user_id ?? null,
+        date: data.date,
+        punch_in: data.punch_in,
+        punch_out: data.punch_out || null,
+        reason: data.reason || null,
+        timezone: data.timezone || null,
+        location: data.location || null,
+        project_times:
+          Array.isArray(data.project_times) && data.project_times.length > 0
+            ? data.project_times
+            : null,
+      };
+
+      const response = await apiClient.post(`/admin/attendance`, payload);
+      return response.data?.data || response.data;
+    } catch (error) {
+      if (error.response?.data?.errors) {
+        const msgs = Object.values(error.response.data.errors).flat();
+        return rejectWithValue(msgs.join(", "));
+      }
+      return rejectWithValue(handleApiError(error));
+    }
+  },
+);
+
+export const updateAttendance = createAsyncThunk(
+  "attendance/update",
+  async ({ id, data }, { rejectWithValue }) => {
+    try {
+      const payload = {
+        employee_id: data.employee_id,
+        user_id: data.user_id ?? null,
+        date: data.date,
+        punch_in: data.punch_in,
+        punch_out: data.punch_out || null,
+        reason: data.reason || null,
+        timezone: data.timezone || null,
+        location: data.location || null,
+        project_times:
+          Array.isArray(data.project_times) && data.project_times.length > 0
+            ? data.project_times
+            : null,
+      };
+
+      const response = await apiClient.put(`/admin/attendance/${id}`, payload);
+      return response.data?.data || response.data;
+    } catch (error) {
+      if (error.response?.data?.errors) {
+        const msgs = Object.values(error.response.data.errors).flat();
+        return rejectWithValue(msgs.join(", "));
+      }
+      return rejectWithValue(handleApiError(error));
+    }
+  },
+);
+
+export const deleteAttendance = createAsyncThunk(
+  "attendance/delete",
+  async (id, { rejectWithValue }) => {
+    try {
+      await apiClient.delete(`/admin/attendance/${id}`);
+      return id;
+    } catch (error) {
+      return rejectWithValue(handleApiError(error));
+    }
+  },
+);
+
 const attendanceSlice = createSlice({
   name: "attendance",
   initialState: {
@@ -565,6 +793,64 @@ const attendanceSlice = createSlice({
         };
       })
       .addCase(fetchAttendanceStats.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload;
+      })
+      // ─── Manual create ───────────────────────────────────────
+      .addCase(createManualAttendance.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(createManualAttendance.fulfilled, (state) => {
+        state.loading = false;
+      })
+      .addCase(createManualAttendance.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload;
+      })
+
+      // ─── Update ──────────────────────────────────────────────
+      .addCase(updateAttendance.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(updateAttendance.fulfilled, (state, action) => {
+        state.loading = false;
+        const updated = action.payload;
+        if (updated?.id) {
+          state.records = state.records.map((r) =>
+            r.id === updated.id ? { ...r, ...updated } : r,
+          );
+        }
+      })
+      .addCase(updateAttendance.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload;
+      })
+
+      // ─── Delete ──────────────────────────────────────────────
+      .addCase(deleteAttendance.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(deleteAttendance.fulfilled, (state, action) => {
+        state.loading = false;
+        state.records = state.records.filter((r) => r.id !== action.payload);
+      })
+      .addCase(deleteAttendance.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload;
+      })
+            // ─── Fetch single attendance ─────────────────────────────
+      .addCase(fetchAttendanceById.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchAttendanceById.fulfilled, (state) => {
+        state.loading = false;
+        // We don't need to store it in state — the component uses it directly.
+      })
+      .addCase(fetchAttendanceById.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
       });
