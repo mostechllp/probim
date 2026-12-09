@@ -49,6 +49,11 @@ const STATUS_CONFIG = {
     color:
       "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200 dark:border-amber-800",
   },
+  resolved: {
+    label: "Resolved",
+    color:
+      "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border-green-200 dark:border-green-800",
+  },
   closed: {
     label: "Closed",
     color:
@@ -83,6 +88,7 @@ const PRIORITY_CONFIG = {
 const STATUS_OPTIONS = [
   { value: "open", label: "Open" },
   { value: "inprogress", label: "In Progress" },
+  { value: "resolved", label: "Resolved" },
   { value: "closed", label: "Closed" },
   { value: "reopen", label: "Reopen" },
 ];
@@ -92,6 +98,7 @@ const STATUS_MAP = {
   open: "open",
   in_progress: "inprogress",
   inprogress: "inprogress",
+  resolved: "resolved",
   closed: "closed",
   reopen: "reopen",
 };
@@ -99,6 +106,7 @@ const STATUS_MAP = {
 const REVERSE_STATUS_MAP = {
   open: "open",
   inprogress: "inprogress",
+  resolved: "resolved",
   closed: "closed",
   reopen: "reopen",
 };
@@ -286,6 +294,7 @@ const DeveloperTickets = () => {
     total: totalItems || tickets.length,
     open: tickets.filter((t) => t.status === "open").length,
     in_progress: tickets.filter((t) => t.status === "inprogress").length,
+    resolved: tickets.filter((t) => t.status === "resolved").length,
     closed: tickets.filter((t) => t.status === "closed").length,
   };
 
@@ -499,6 +508,21 @@ const DeveloperTickets = () => {
           </div>
           <div>
             <div className="text-xl font-bold text-green-600 dark:text-green-400">
+              {stats.resolved || 0}
+            </div>
+            <div className="text-[10px] text-gray-500 dark:text-gray-400">
+              Resolved
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="bg-white dark:bg-gray-800 rounded-xl p-3 md:p-4 border border-gray-200 dark:border-gray-700">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 bg-green-100 dark:bg-green-900/30 rounded-lg flex items-center justify-center">
+            <FiCheckCircle className="text-green-600 dark:text-green-400" />
+          </div>
+          <div>
+            <div className="text-xl font-bold text-green-600 dark:text-green-400">
               {stats.closed || 0}
             </div>
             <div className="text-[10px] text-gray-500 dark:text-gray-400">
@@ -562,6 +586,7 @@ const DeveloperTickets = () => {
           <option value="all">All Status</option>
           <option value="open">Open</option>
           <option value="inprogress">In Progress</option>
+          <option value="resolved">Resolved</option>
           <option value="closed">Closed</option>
           <option value="reopen">Reopen</option>
         </select>
