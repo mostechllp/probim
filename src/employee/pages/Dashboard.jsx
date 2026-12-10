@@ -331,14 +331,20 @@ const Dashboard = () => {
     useErrorHandler();
 
   // Check if user is HR or HR Manager
-  const isHR =
-    user?.role?.name === "HR Manager" ||
-    user?.role?.name === "HR" ||
-    user?.type === "hr";
-  const isAdmin = user?.type === "admin";
+ const roleName = (user?.role?.name || "").toLowerCase();
+const userType = (user?.type || "").toLowerCase();
 
-  // Show admin graphs if user is HR or Admin
-  const showAdminGraphs = isHR || isAdmin;
+// Cover "HR", "HR Manager", "HR Executive", "HR Admin",
+// "Human Resource(s)", plus type === "hr"/"admin".
+const isHR =
+  /\bhr\b|human[\s_-]?resource/.test(roleName) ||
+  userType === "hr" ||
+  userType === "hr_manager" ||
+  userType === "hr_executive";
+
+const isAdmin = userType === "admin";
+const showAdminGraphs = isHR || isAdmin;
+
 
   // Use dashboard data as source of truth (not Redux isPunchedIn)
   const todayAttendance = dashboardData?.today_attendance || {};
@@ -424,11 +430,6 @@ const Dashboard = () => {
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (showAdminGraphs) {
-      dispatch(fetchProjectTimeCost({ month: reportMonth, year: reportYear }));
-    }
-  }, [dispatch, reportMonth, reportYear, showAdminGraphs]);
 
   // Show toast notification
   const showToastMessage = (message, type = "success", title = "") => {
@@ -965,43 +966,44 @@ const Dashboard = () => {
 
   // Add this after the hoursData declaration
   // ─── PROCESS PROJECT TIME & COST DATA ──────────────────────────────
+   // ─── PROCESS PROJECT TIME & COST DATA ──────────────────────────────
+  // The API returns: { status, message, data: { summary, projects: [] } }
+  // Redux `projectTimeCost` is set to `response.data.data` (the inner data object)
   const rawTimeCostData =
-    projectTimeCost?.data?.projects ||
-    projectTimeCost?.projects ||
-    projectTimeCost?.data ||
+    projectTimeCost?.projects || 
+    projectTimeCost?.data?.projects || 
+    projectTimeCost?.data || 
     [];
 
   const timeCostData = Array.isArray(rawTimeCostData)
     ? rawTimeCostData.map((project) => ({
-        project_name:
-          project.project_name ||
-          project.name ||
-          project.project ||
-          "Unnamed Project",
-        project_id: project.project_id || project.id || project.projectId,
-        actual_time_logged_hours:
-          project.actual_time_logged_hours ||
-          project.actual_time_logged ||
-          project.time_logged ||
-          project.timeLogged ||
+        project_name: project.name || project.project_name || "Unnamed Project",
+        project_id: project.id || project.project_id,
+        // API returns `total_hours`, map it to what the chart expects
+        actual_time_logged_hours: 
+          project.total_hours || 
+          project.actual_time_logged_hours || 
           0,
-        actual_cost:
-          project.actual_cost || project.actualCost || project.cost || 0,
-        planned_total_hours:
-          project.planned_total_hours ||
-          project.planned_hours ||
-          project.plannedHours ||
+        // API returns `total_cost`, map it to what the chart expects
+        actual_cost: 
+          project.total_cost || 
+          project.actual_cost || 
           0,
-        planned_total_cost:
-          project.planned_total_cost ||
-          project.planned_cost ||
-          project.plannedCost ||
-          0,
+        planned_total_hours: project.planned_hours || 0,
+        planned_total_cost: project.budget || project.planned_cost || 0,
         currency: project.currency || "AED",
-        employee_breakdown:
-          project.employee_breakdown || project.employees || [],
+        employee_breakdown: project.employees || [],
       }))
     : [];
+
+    useEffect(() => {
+  console.log("TIME COST", {
+    loading: projectTimeCost?.loading,
+    error: projectTimeCost?.error,
+    count: timeCostData.length,
+    first: timeCostData[0],
+  });
+}, [projectTimeCost]);
 
   // Add this with other handler functions
   const handleProjectTimeCostClick = (data) => {
@@ -1799,13 +1801,10 @@ const Dashboard = () => {
           </div>
           <div className="mb-4 overflow-hidden">
             <ProjectTimeCostChart
-              data={timeCostData}
-              onBarClick={handleProjectTimeCostClick}
-              loading={
-                projectTimeCostLoading || adminLoading || allProjectsLoading
-              }
-              reportPeriod={{ month: reportMonth, year: reportYear }}
-            />
+  data={projectTimeCost?.data?.projects}
+  onBarClick={handleProjectTimeCostClick}
+  loading={projectTimeCost?.loading}
+/>
           </div>
 
           {/* ─── ROW 4: Attendance Analytics ──────────────────────────────────── */}

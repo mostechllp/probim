@@ -45,24 +45,70 @@ export const fetchDashboard = createAsyncThunk(
 );
 
 // ─── Fetch Project Time & Cost Report ──────────────────────────────────
+// ─── Fetch Project Time & Cost Report ──────────────────────────────────
 export const fetchProjectTimeCost = createAsyncThunk(
   "dashboard/fetchProjectTimeCost",
   async ({ month, year } = {}, { rejectWithValue }) => {
     try {
       const params = new URLSearchParams();
-      if (month) params.append('month', month);
-      if (year) params.append('year', year);
-      
-      const url = `/admin/reports/project-cost-time${params.toString() ? '?' + params.toString() : ''}`;
-      
+      if (month) params.append("month", month);
+      if (year) params.append("year", year);
+
+      const url = `/admin/reports/project-cost-time${params.toString() ? "?" + params.toString() : ""}`;
       const res = await apiClient.get(url);
-      
-      return res.data?.data || res.data || { projects: [] };
+
+      // Unwrap: { status, message, data: { period, summary, projects } }
+      const payload = res.data?.data ?? res.data ?? {};
+      const projects = Array.isArray(payload.projects) ? payload.projects : [];
+
+      // Normalise every project row so the chart can read either
+      // `total_hours/total_cost` OR `actual_*` keys without breaking.
+      const normalisedProjects = projects.map((p) => {
+        const hours = Number(p.total_hours ?? p.actual_time_logged_hours ?? 0);
+        const cost = Number(p.total_cost ?? p.actual_cost ?? 0);
+        const budget = Number(p.budget ?? p.planned_total_cost ?? 0);
+        const plannedHours = Number(
+          p.planned_total_hours ?? p.planned_hours ?? 0,
+        );
+
+        return {
+          // ── identity
+          id: p.id ?? p.project_id,
+          project_id: p.id ?? p.project_id,
+          name: p.name ?? p.project_name ?? "Unnamed Project",
+          project_name: p.name ?? p.project_name ?? "Unnamed Project",
+
+          // ── API-shaped (kept verbatim)
+          total_hours: hours,
+          total_cost: cost,
+          budget,
+          variance: Number(p.variance ?? budget - cost),
+          currency: p.currency ?? "AED",
+          employees_count: p.employees_count ?? (p.employees?.length || 0),
+          employees: Array.isArray(p.employees) ? p.employees : [],
+          daily_hours: Array.isArray(p.daily_hours) ? p.daily_hours : [],
+
+          // ── Chart-shaped aliases
+          actual_time_logged_hours: hours,
+          actual_cost: cost,
+          planned_total_hours: plannedHours,
+          planned_total_cost: budget,
+          employee_breakdown: Array.isArray(p.employees) ? p.employees : [],
+        };
+      });
+
+      return {
+        period: payload.period ?? null,
+        summary: payload.summary ?? null,
+        projects: normalisedProjects,
+      };
     } catch (err) {
       console.error("Fetch project time & cost error:", err);
-      return rejectWithValue(err.response?.data || "Error fetching project time & cost");
+      return rejectWithValue(
+        err.response?.data || "Error fetching project time & cost",
+      );
     }
-  }
+  },
 );
 
 // ─── Fetch Monthly Hours by Project ──────────────────────────────────
@@ -125,10 +171,10 @@ const dashboardSlice = createSlice({
     },
     employeeDetails: {},
     projectTimeCost: {
-      data: null,
-      loading: false,
-      error: null,
-    },
+  data: { period: null, summary: null, projects: [] },  // ← was `null`
+  loading: false,
+  error: null,
+},
   },
   reducers: {
     clearDashboardError: (state) => {
@@ -139,9 +185,9 @@ const dashboardSlice = createSlice({
       state.monthlyHours.error = null;
     },
     clearProjectTimeCost: (state) => {
-      state.projectTimeCost.data = null;
-      state.projectTimeCost.error = null;
-    },
+  state.projectTimeCost.data = { period: null, summary: null, projects: [] };
+  state.projectTimeCost.error = null;
+},
   },
   extraReducers: (builder) => {
     builder
@@ -167,6 +213,7 @@ const dashboardSlice = createSlice({
       .addCase(fetchProjectTimeCost.fulfilled, (state, action) => {
         state.projectTimeCost.loading = false;
         state.projectTimeCost.data = action.payload;
+        state.projectTimeCost.error = null;
         // Also update charts with the data
         if (state.charts) {
           state.charts.project_time_cost = action.payload?.projects || [];
