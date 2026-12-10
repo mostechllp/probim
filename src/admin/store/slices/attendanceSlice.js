@@ -87,21 +87,40 @@ const extractAttendanceRecords = (response) => {
         }
       }
 
-      const attendanceRowId = record.id ?? idx;
+           // ✅ Prefer the backend-provided PK (attendance_id / id / attendance.id).
+      //    Do NOT fall back to `idx` — an array index is not a real PK and
+      //    breaks GET /admin/attendance/{id} for Absent (synthetic) rows.
+      const attendanceRowId =
+        record.attendance_id ??
+        record.attendanceId ??
+        record.attendance?.id ??
+        (typeof record.id === "number" ? record.id : null);
+
+      // ✅ For the employee relationship, the list API returns a *code*
+      //    in `employee_id` (e.g. "EMP-MCS2HX"). Keep that code and the
+      //    numeric user id separately; the modal resolves the numeric
+      //    employee PK via employeeOptions.
+      const employeeCode =
+        typeof record.employee_id === "string"
+          ? record.employee_id
+          : record.employee?.employee_id ?? null;
+
       const employeePk =
-        record.employee_id ?? // top-level if present (41)
-        record.user?.employee?.id ?? // nested (41)
+        record.employee?.id ??          // numeric PK if provided
+        record.user?.employee?.id ??    // nested numeric PK
         null;
+
       const userId =
-        record.user_id ?? // top-level (60)
-        record.userid ?? // (60)
-        record.user?.id ?? // nested (60)
+        record.user_id ??
+        record.userid ??
+        record.user?.id ??
         null;
 
       return {
-        id: attendanceRowId, // ✅ attendance PK (100)
-        attendance_id: attendanceRowId, // clearer alias
-        employee_id: employeePk, // ✅ 41 or null — never the row id
+        id: attendanceRowId,            // null for synthetic Absent rows
+        attendance_id: attendanceRowId,
+        employee_id: employeePk,        // numeric PK (41) — never a string code
+        employee_code: employeeCode,    // "EMP-MCS2HX" — for display only
         user_id: userId,
         employeeName: employeeName,
         name: employeeName,
@@ -367,34 +386,58 @@ export const fetchAttendanceStats = createAsyncThunk(
 );
 
 // ==================== FETCH SINGLE ATTENDANCE ====================
+// ==================== FETCH SINGLE ATTENDANCE ====================
 export const fetchAttendanceById = createAsyncThunk(
   "attendance/fetchById",
   async (id, { rejectWithValue }) => {
     try {
       const response = await apiClient.get(`/admin/attendance/${id}`);
 
-      // Unwrap the response into a plain record object
-      const raw = response.data?.data?.data ?? response.data?.data ?? response.data;
+      // The API returns { status, message, data: { attendance, project_time_logs } }
+      const payload = response.data?.data ?? response.data;
+      const raw = payload?.attendance ?? payload;
+      const projectLogs = Array.isArray(payload?.project_time_logs)
+        ? payload.project_time_logs
+        : [];
 
       if (!raw || typeof raw !== "object") {
         return rejectWithValue("Invalid attendance response");
       }
 
-      // Normalise into the same shape as list records so the modal can consume it
-      const employeeName =
-        raw.name ||
-        raw.employee_name ||
-        raw.employeeName ||
-        (raw.user
-          ? `${raw.user.employee?.first_name || ""} ${raw.user.employee?.last_name || ""}`.trim() ||
-            raw.user.username
-          : "") ||
-        (raw.employee
-          ? `${raw.employee.first_name || ""} ${raw.employee.last_name || ""}`.trim()
-          : "") ||
-        `Employee #${raw.employee_id || raw.user_id || raw.id}`;
+      // ─── Punch in / out ────────────────────────────────────────────
+      // API returns full datetimes: "2026-12-09 09:32:00"
+            // ─── Punch in / out ────────────────────────────────────────────
+      const punchInRaw = raw.punch_in && raw.punch_in !== "-" ? raw.punch_in : "";
+      const punchOutRaw = raw.punch_out && raw.punch_out !== "-" ? raw.punch_out : "";
 
-      const attendanceRowId = raw.id ?? null;
+      const punchIn = punchInRaw || "--";
+      const punchOut = punchOutRaw || "--";
+
+      // ─── Date ──────────────────────────────────────────────────────
+      // Prefer log_date; fall back to date part of punch_in.
+      let dateRaw =
+        raw.log_date ||
+        raw.date ||
+        raw.attendance_date ||
+        (punchInRaw ? punchInRaw.split(" ")[0] : null);
+
+      // Normalise to DD/MM/YYYY (same as list records)
+      let date = "-";
+      if (dateRaw && dateRaw !== "-") {
+        const s = String(dateRaw).trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+          const [y, m, d] = s.slice(0, 10).split("-");
+          date = `${d}/${m}/${y}`;
+        } else {
+          date = s;
+        }
+      }
+
+      // ─── Numeric user id / employee id ────────────────────────────
+      // API gives `userid: "60"` (string). Numeric employee PK isn't here,
+      // so leave `employee_id` null — the modal resolves via employeeOptions.
+      const userIdRaw = raw.userid ?? raw.user_id ?? raw.user?.id ?? null;
+      const userId = userIdRaw !== null ? Number(userIdRaw) : null;
 
       const employeePk =
         raw.employee_id ??
@@ -402,98 +445,142 @@ export const fetchAttendanceById = createAsyncThunk(
         raw.user?.employee?.id ??
         null;
 
-      const userId =
-        raw.user_id ??
-        raw.userid ??
-        raw.user?.id ??
-        null;
-
-      const punchIn =
-        raw.punch_in && raw.punch_in !== "-" ? raw.punch_in : "--";
-      const punchOut =
-        raw.punch_out && raw.punch_out !== "-" ? raw.punch_out : "--";
-
-      let date = raw.date || raw.log_date || raw.attendance_date || "-";
-      // Normalise YYYY-MM-DD → DD/MM/YYYY (same as list records)
-      if (date && date.includes("-") && date !== "-") {
-        const parts = date.split("-");
-        if (parts.length === 3) {
-          date = `${parts[2]}/${parts[1]}/${parts[0]}`;
-        }
+      // ─── Status ────────────────────────────────────────────────────
+      // `status: 1` is numeric — map to a readable label.
+      // Keep the raw value too so callers can still inspect it.
+      const rawStatus = raw.status ?? raw.attendance_status ?? null;
+      let statusLabel = "Absent";
+      if (typeof rawStatus === "number") {
+        // 1 = present (per your API), 2 = absent, 3 = late, etc. — adjust
+        // the mapping here if your enum differs.
+        const numericMap = {
+          1: punchOutRaw ? "Full Day" : "Present",
+          2: "Absent",
+          3: "Late",
+          4: "Half Day",
+          5: "Weekly Off",
+          6: "Holiday",
+          7: "Leave",
+        };
+        statusLabel = numericMap[rawStatus] || "Present";
+      } else if (typeof rawStatus === "string") {
+        statusLabel = rawStatus;
+      } else if (punchInRaw) {
+        statusLabel = "Present";
       }
 
-      // Resolve location (may be nested or flat)
+      // ─── Working hours ────────────────────────────────────────────
+      // API returns minutes (e.g. 533 = 8h 53m). Convert to fractional
+      // hours so it matches the list display; also expose minutes.
+      const workingMinutes =
+        typeof raw.working_hours === "number"
+          ? raw.working_hours
+          : typeof raw.worked_hours === "number"
+            ? raw.worked_hours
+            : 0;
+      const workingHours =
+        workingMinutes > 0
+          ? Math.round((workingMinutes / 60) * 100) / 100
+          : 0;
+
+      // ─── Location (punch-in coords + address) ────────────────────
+      const latRaw = raw.punch_in_latitude ?? raw.latitude;
+      const lngRaw = raw.punch_in_longitude ?? raw.longitude;
+      const lat = latRaw !== null && latRaw !== undefined ? Number(latRaw) : NaN;
+      const lng = lngRaw !== null && lngRaw !== undefined ? Number(lngRaw) : NaN;
+
       const location =
-        raw.location && typeof raw.location === "object"
-          ? raw.location
-          : raw.punch_in_latitude || raw.punch_in_longitude
-            ? {
-                latitude: parseFloat(
-                  raw.punch_in_latitude ?? raw.latitude ?? 0,
-                ),
-                longitude: parseFloat(
-                  raw.punch_in_longitude ?? raw.longitude ?? 0,
-                ),
-                address:
-                  raw.punch_in_address ?? raw.address ?? "Unknown location",
-                work_location:
-                  raw.work_location ??
-                  raw.punch_in_work_location ??
-                  null,
-                timezone: raw.timezone ?? null,
-                timezone_offset_minutes:
-                  raw.timezone_offset_minutes ?? null,
-              }
-            : null;
+        Number.isFinite(lat) && Number.isFinite(lng)
+          ? {
+              latitude: lat,
+              longitude: lng,
+              address:
+                raw.punch_in_address ||
+                raw.address ||
+                raw.punch_out_address ||
+                `${lat}, ${lng}`,
+              work_location:
+                raw.work_location ||
+                raw.punch_in_work_location ||
+                null,
+              timezone: raw.timezone || null,
+              timezone_offset_minutes: null, // not provided by API
+            }
+          : null;
 
-      // Project times
-      const projectTimes = Array.isArray(raw.project_times)
-        ? raw.project_times.map((pt) => ({
-            project_id: pt.project_id ?? pt.project?.id ?? pt.id,
-            time_minutes:
-              pt.time_minutes ?? pt.minutes ?? pt.duration_minutes ?? 0,
-          }))
-        : [];
+      // ─── Project times from project_time_logs ────────────────────
+      const projectTimes = projectLogs
+        .map((log) => ({
+          project_id: Number(log.project_id ?? log.project?.id ?? 0),
+          time_minutes: Number(
+            log.time_taken_minutes ??
+              log.time_minutes ??
+              log.minutes ??
+              log.duration_minutes ??
+              0,
+          ),
+        }))
+        .filter((pt) => pt.project_id && pt.time_minutes > 0);
 
+      // ─── Compose a record the modal can consume ───────────────────
       return {
         ...raw,
-        id: attendanceRowId,
-        attendance_id: attendanceRowId,
-        employee_id: employeePk,
+
+        // IDs
+        id: raw.id ?? null,
+        attendance_id: raw.id ?? null,
         user_id: userId,
-        employeeName,
-        name: employeeName,
-        employee_name: employeeName,
+        userid: userIdRaw, // keep the raw string too
+        employee_id: employeePk,
+
+        // Personal info — best-effort; modal will fill from employeeOptions
+        employeeName: raw.name || raw.employee_name || raw.employeeName || "",
+        name: raw.name || raw.employee_name || raw.employeeName || "",
+        employee_name:
+          raw.name || raw.employee_name || raw.employeeName || "",
         department:
           raw.department ||
           raw.user?.department?.name ||
           raw.employee?.department?.name ||
           "-",
         designation:
-          raw.designation ||
-          raw.user?.designation?.name ||
-          "-",
-        company:
-          raw.company || raw.user?.company?.name || "N/A",
+          raw.designation || raw.user?.designation?.name || "-",
+        company: raw.company || raw.user?.company?.name || "N/A",
+
+        // Date (normalised to DD/MM/YYYY — matches list records)
         date,
         log_date: date,
         attendance_date: date,
+        raw_date: raw.log_date ?? raw.date ?? null,
+
+        // Punch times — keep full datetime strings.
+        // Modal's `stripSeconds()` handles trimming for <input type="time">.
         punch_in: punchIn,
         punch_out: punchOut,
         punchIn,
         punchOut,
-        worked_hours: raw.worked_hours ?? raw.working_hours ?? 0,
-        working_hours: raw.worked_hours ?? raw.working_hours ?? 0,
-        status: raw.status || raw.attendance_status || "Absent",
-        raw_status: raw.status || raw.attendance_status,
-        reason: raw.reason ?? raw.notes ?? "",
+
+        // Hours — both minutes and fractional hours exposed
+        working_hours: workingHours,
+        worked_hours: workingHours,
+        working_hours_minutes: workingMinutes,
+        standard_hours: raw.standard_hours ?? 9,
+        overtime: raw.overtime ?? "-",
+
+        // Status — readable + raw
+        status: statusLabel,
+        raw_status: rawStatus,
+
+        // Location + tz
         location,
         timezone: raw.timezone ?? location?.timezone ?? null,
-        timezone_offset_minutes:
-          raw.timezone_offset_minutes ??
-          location?.timezone_offset_minutes ??
-          null,
+        timezone_offset_minutes: raw.timezone_offset_minutes ?? null,
+
+        // Project times
         project_times: projectTimes,
+        project_time_logs: projectLogs,
+
+        // Keep raw for debugging / callers who need it
         raw,
       };
     } catch (error) {
@@ -519,7 +606,6 @@ export const createManualAttendance = createAsyncThunk(
         date: data.date,
         punch_in: data.punch_in,
         punch_out: data.punch_out || null,
-        reason: data.reason || null,
         timezone: data.timezone || null,
         location: data.location || null,
         project_times:
@@ -550,7 +636,6 @@ export const updateAttendance = createAsyncThunk(
         date: data.date,
         punch_in: data.punch_in,
         punch_out: data.punch_out || null,
-        reason: data.reason || null,
         timezone: data.timezone || null,
         location: data.location || null,
         project_times:

@@ -131,13 +131,19 @@ const formatTimeOnly = (timeStr) => {
 };
 
 // Strip seconds from "HH:MM:SS" → "HH:MM" for <input type="time">
+// Strip seconds and date from "YYYY-MM-DD HH:MM:SS" or "HH:MM:SS" → "HH:MM"
 const stripSeconds = (t) => {
   if (!t) return "";
-  const parts = String(t).split(":");
+  const str = String(t).trim();
+  
+  // If it's a full datetime (contains a space), take only the time part
+  const timePart = str.includes(" ") ? str.split(" ")[1] : str;
+  
+  const parts = timePart.split(":");
   if (parts.length >= 2) {
     return `${String(parts[0]).padStart(2, "0")}:${String(parts[1]).padStart(2, "0")}`;
   }
-  return t;
+  return timePart;
 };
 
 // Convert "DD/MM/YYYY" or "YYYY-MM-DD" → "YYYY-MM-DD"
@@ -174,6 +180,64 @@ const toDateTimeString = (dateStr, timeStr) => {
   return `${datePart} ${hh}:${mm}:${ss}`;
 };
 
+const isPermissionBlocked = async () => {
+  try {
+    const status = await navigator.permissions.query({ name: "geolocation" });
+    return status.state === "denied";
+  } catch {
+    return false;
+  }
+};
+
+// Retries quietly on errors, and rejects only if no position ever arrives
+const getPositionPatiently = () =>
+  new Promise((resolve, reject) => {
+    let done = false;
+    let lastError = null;
+    let retryTimer = null;
+    let giveUpTimer = null;
+
+    const finish = (callback, value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(retryTimer);
+      clearTimeout(giveUpTimer);
+      clearTimeout(hardStop);
+      callback(value);
+    };
+
+    // Safety net so the spinner can never run forever
+    const hardStop = setTimeout(
+      () => finish(reject, lastError || { code: 3 }),
+      60000,
+    );
+
+    const attempt = () => {
+      if (done) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => finish(resolve, pos),
+        async (error) => {
+          if (done) return;
+          lastError = error;
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(attempt, 1000);
+
+          if (giveUpTimer) return;
+          giveUpTimer = setTimeout(() => finish(reject, lastError), 20000);
+
+          // Really blocked in browser settings: don't make the user wait long
+          if (error.code === 1 && (await isPermissionBlocked()) && !done) {
+            clearTimeout(giveUpTimer);
+            giveUpTimer = setTimeout(() => finish(reject, lastError), 4000);
+          }
+        },
+        { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
+      );
+    };
+
+    attempt();
+  });
+
 // ─── Main modal ─────────────────────────────────────────────────────────
 const ManualAttendanceModal = ({
   isOpen,
@@ -190,7 +254,6 @@ const ManualAttendanceModal = ({
   const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
   const [punchInTime, setPunchInTime] = useState("");
   const [punchOutTime, setPunchOutTime] = useState("");
-  const [reason, setReason] = useState("");
   const [projects, setProjects] = useState([]);
   const [projectTimes, setProjectTimes] = useState({});
   const [loadingProjects, setLoadingProjects] = useState(false);
@@ -257,7 +320,6 @@ const ManualAttendanceModal = ({
           ? stripSeconds(initialData.punch_out)
           : "",
       );
-      setReason(initialData.reason || initialData.notes || "");
       setLocation(initialData.location || null);
       if (initialData.timezone) setTimezone(initialData.timezone);
       if (initialData.project_times?.length) {
@@ -275,7 +337,6 @@ const ManualAttendanceModal = ({
       setDate(new Date().toISOString().split("T")[0]);
       setPunchInTime("");
       setPunchOutTime("");
-      setReason("");
       setLocation(null);
       setProjectTimes({});
       setTimezone(getBrowserTimezone());
@@ -395,55 +456,73 @@ const ManualAttendanceModal = ({
     setTotalHours(Math.round(total * 100) / 100);
   }, [projectTimes]);
 
-  // Location: get current
-  const getCurrentLocation = () => {
-    setIsLoadingLocation(true);
+   const locationRequestRef = useRef(0);
+
+  // Ignore a pending request if the modal is closed or unmounted
+  useEffect(() => {
+    setIsLoadingLocation(false);
+    return () => {
+      locationRequestRef.current += 1;
+    };
+  }, [isOpen]);
+
+  const getCurrentLocation = async () => {
     if (!navigator.geolocation) {
-      showToast("Geolocation not supported", "error");
-      setIsLoadingLocation(false);
+      showToast("Geolocation not supported by your browser", "error");
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const { latitude, longitude } = pos.coords;
-          const r = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`,
-          );
-          const data = await r.json();
-          const address = data.display_name || `${latitude}, ${longitude}`;
-          const tzInfo = await getTimezoneFromCoordinates(latitude, longitude);
-          const loc = {
-            latitude,
-            longitude,
-            address,
-            work_location: extractCountryFromAddress(address),
-            timezone: tzInfo.timezone,
-            timezone_offset_minutes: tzInfo.timezone_offset_minutes,
-          };
-          setLocation(loc);
-          setTimezone(loc.timezone);
-          setTimezoneOffset(loc.timezone_offset_minutes);
-          showToast("Location fetched", "success");
-        } catch (err) {
-          const loc = {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            address: `${pos.coords.latitude}, ${pos.coords.longitude}`,
-            work_location: "Unknown",
-            timezone: getBrowserTimezone(),
-            timezone_offset_minutes: -new Date().getTimezoneOffset(),
-          };
-          setLocation(loc);
-        }
-        setIsLoadingLocation(false);
-      },
-      () => {
-        showToast("Unable to get location", "error");
-        setIsLoadingLocation(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
+
+    const requestId = ++locationRequestRef.current;
+    const isStale = () => requestId !== locationRequestRef.current;
+
+    setIsLoadingLocation(true);
+    setErrors((prev) => ({ ...prev, location: undefined }));
+
+    let coords;
+    try {
+      ({ coords } = await getPositionPatiently());
+    } catch (error) {
+      if (isStale()) return;
+      console.error("Geolocation error:", error);
+      setIsLoadingLocation(false);
+      const messages = {
+        1: "Location permission denied. Please allow location access in your browser settings.",
+        2: "Unable to determine your location. Please check your internet connection.",
+        3: "Location request timed out. Please try again.",
+      };
+      showToast(messages[error.code] || "Failed to get location.", "error");
+      return;
+    }
+
+    const { latitude, longitude } = coords;
+    let address = `${latitude}, ${longitude}`;
+    try {
+      const r = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`,
+      );
+      const data = await r.json();
+      address = data.display_name || address;
+    } catch (err) {
+      console.warn("Reverse geocoding failed:", err);
+    }
+
+    const tzInfo = await getTimezoneFromCoordinates(latitude, longitude);
+    if (isStale()) return;
+
+    setLocation({
+      latitude,
+      longitude,
+      address,
+      work_location: address.includes("addressdetails")
+        ? "Unknown"
+        : tzInfo.country,
+      timezone: tzInfo.timezone,
+      timezone_offset_minutes: tzInfo.timezone_offset_minutes,
+    });
+    setTimezone(tzInfo.timezone);
+    setTimezoneOffset(tzInfo.timezone_offset_minutes);
+    setIsLoadingLocation(false);
+    showToast("Location fetched successfully", "success");
   };
 
   // Location search
@@ -571,8 +650,6 @@ const ManualAttendanceModal = ({
     if (!date) errs.date = "Date is required";
     if (!punchInTime) errs.punch_in = "Punch-in time is required";
     if (!punchOutTime) errs.punch_out = "Punch-out time is required";
-    if (!reason || reason.trim().length < 5)
-      errs.reason = "Reason must be at least 5 characters";
     if (!location || !location.latitude || !location.longitude)
       errs.location = "Location is required";
 
@@ -613,7 +690,6 @@ const ManualAttendanceModal = ({
       date,
       punch_in: formatTimeOnly(punchInTime),
       punch_out: formatTimeOnly(punchOutTime),
-      reason: reason.trim(),
       timezone,
       location: {
         latitude: location.latitude,
@@ -638,8 +714,6 @@ const ManualAttendanceModal = ({
     !employeeId ||
     !punchInTime ||
     !punchOutTime ||
-    !reason ||
-    reason.trim().length < 5 ||
     !location;
 
   return (
@@ -762,24 +836,28 @@ const ManualAttendanceModal = ({
               <i className="fas fa-map-marker-alt text-green-500 mr-1"></i>
               Location <span className="text-red-500">*</span>
             </label>
-            {!location ? (
-              <button
-                type="button"
-                onClick={getCurrentLocation}
-                disabled={isLoadingLocation}
-                className="w-full py-3 px-4 bg-blue-500/10 border border-blue-500/20 rounded-lg text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 transition-colors flex items-center justify-center gap-2"
-              >
-                {isLoadingLocation ? (
-                  <>
-                    <i className="fas fa-spinner fa-spin"></i> Getting
-                    location...
-                  </>
-                ) : (
-                  <>
-                    <i className="fas fa-location-dot"></i> Get Current Location
-                  </>
-                )}
-              </button>
+             {!location ? (
+  <button
+    type="button"
+    onClick={getCurrentLocation}
+    disabled={isLoadingLocation}
+    className={`w-full py-3 px-4 border rounded-lg transition-all flex items-center justify-center gap-2 font-medium ${
+      isLoadingLocation
+        ? "bg-blue-500/20 border-blue-500/40 text-blue-700 dark:text-blue-300 cursor-wait"
+        : "bg-blue-500/10 border-blue-500/20 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+    }`}
+  >
+    {isLoadingLocation ? (
+      <>
+        <i className="fas fa-spinner fa-spin text-lg"></i>
+        <span>Fetching location...</span>
+      </>
+    ) : (
+      <>
+        <i className="fas fa-location-dot"></i> Get Current Location
+      </>
+    )}
+  </button>
             ) : (
               <div className="bg-[var(--surface2)] rounded-lg p-3 border border-[var(--border)]">
                 <div className="flex items-start justify-between gap-2">
@@ -929,25 +1007,7 @@ const ManualAttendanceModal = ({
             )}
           </div>
 
-          {/* Reason */}
-          <div>
-            <label className="block text-sm font-medium text-[var(--text)] mb-1">
-              <i className="fas fa-comment-alt text-green-500 mr-1"></i>
-              Reason / Notes <span className="text-red-500">*</span>
-            </label>
-            <textarea
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              rows="3"
-              placeholder="Reason for manual entry (min 5 chars)..."
-              className={`w-full px-3 py-2 bg-[var(--surface2)] border rounded-lg text-[var(--text)] text-sm resize-none focus:outline-none focus:ring-2 focus:ring-green-500 ${
-                errors.reason ? "border-red-500" : "border-[var(--border)]"
-              }`}
-            />
-            {errors.reason && (
-              <p className="text-xs text-red-500 mt-1">{errors.reason}</p>
-            )}
-          </div>
+        
         </form>
 
         {/* Footer */}
