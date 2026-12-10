@@ -410,7 +410,7 @@ const Attendances = () => {
     }
   };
 
-  const handleEditSubmit = async (payload) => {
+    const handleEditSubmit = async (payload) => {
     if (!selectedRecord) return;
     setEditSubmitting(true);
     try {
@@ -421,6 +421,12 @@ const Attendances = () => {
       setShowEditModal(false);
       setSelectedRecord(null);
       refreshCalendarData();
+      
+      // ✅ Reload the page so the calendar re-fetches fresh data from the API
+      setTimeout(() => {
+        window.location.reload();
+      }, 500); 
+      
     } catch (err) {
       showToast(
         typeof err === "string" ? err : err?.message || "Update failed",
@@ -441,6 +447,9 @@ const Attendances = () => {
       setShowDeleteModal(false);
       setSelectedRecord(null);
       refreshCalendarData();
+      setTimeout(() => {
+        window.location.reload();
+      }, 500); 
     } catch (err) {
       showToast(
         typeof err === "string" ? err : err?.message || "Delete failed",
