@@ -895,6 +895,7 @@ const attendanceSlice = createSlice({
       })
 
       // ─── Update ──────────────────────────────────────────────
+            // ─── Update ──────────────────────────────────────────────
       .addCase(updateAttendance.pending, (state) => {
         state.loading = true;
         state.error = null;
@@ -902,10 +903,26 @@ const attendanceSlice = createSlice({
       .addCase(updateAttendance.fulfilled, (state, action) => {
         state.loading = false;
         const updated = action.payload;
+
+        // ✅ Optimistically update the local state so the UI is correct 
+        // the exact millisecond the modal closes.
         if (updated?.id) {
-          state.records = state.records.map((r) =>
-            r.id === updated.id ? { ...r, ...updated } : r,
-          );
+          state.records = state.records.map((r) => {
+            if (r.id === updated.id) {
+              // Merge the updated fields, ensuring we don't overwrite
+              // the mapped fields (like employeeName) with raw API fields.
+              return {
+                ...r,
+                ...updated,
+                // Ensure these specific fields reflect the new update
+                punch_in: updated.punch_in || r.punch_in,
+                punch_out: updated.punch_out || r.punch_out,
+                date: updated.date || r.date,
+                status: updated.status || r.status,
+              };
+            }
+            return r;
+          });
         }
       })
       .addCase(updateAttendance.rejected, (state, action) => {
