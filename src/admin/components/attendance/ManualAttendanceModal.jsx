@@ -280,12 +280,14 @@ const ManualAttendanceModal = ({
   const searchTimeoutRef = useRef(null);
 
   const [hasUserEditedTimes, setHasUserEditedTimes] = useState(false);
+  const isSubmittingRef = useRef(false);
 
   const isEdit = !!initialData;
 
   // Initialise form when opened
   useEffect(() => {
     if (!isOpen) return;
+    if (isSubmittingRef.current) return;
 
     if (isEdit) {
       const rawCandidates = [
@@ -448,7 +450,7 @@ const ManualAttendanceModal = ({
     }
   }, [isOpen]);
 
-  useEffect(() => {
+   useEffect(() => {
     if (isOpen && punchInTime && punchOutTime) {
       calculateWorkingHours(punchInTime, punchOutTime, date);
 
@@ -721,12 +723,15 @@ const ManualAttendanceModal = ({
     return Object.keys(errs).length === 0;
   };
 
-  const handleSubmit = async (e) => {
+    const handleSubmit = async (e) => {
     e.preventDefault();
     if (!validate()) {
       showToast("Please fix validation errors", "error");
       return;
     }
+    
+    isSubmittingRef.current = true; // ✅ ADD THIS
+    
     const selectedEmp = getSelectedEmployee();
 
     const projectTimesArr = projects
@@ -756,7 +761,11 @@ const ManualAttendanceModal = ({
       project_times: projectTimesArr.length ? projectTimesArr : null,
     };
 
-    await onSubmit(payload);
+    try {
+      await onSubmit(payload);
+    } finally {
+      isSubmittingRef.current = false; // ✅ ADD THIS
+    }
   };
 
   if (!isOpen) return null;
