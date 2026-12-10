@@ -282,35 +282,16 @@ const ManualAttendanceModal = ({
   const [hasUserEditedTimes, setHasUserEditedTimes] = useState(false);
   const isSubmittingRef = useRef(false);
 
-  const isEdit = !!initialData;
+  const isEdit = !!initialData && initialData.mode !== "add";
 
   // Initialise form when opened
   useEffect(() => {
     if (!isOpen) return;
     if (isSubmittingRef.current) return;
 
-    if (isEdit) {
-      const rawCandidates = [
-        initialData.user?.id,
-        initialData.user_id,
-        initialData.userid,
-        initialData.user?.employee?.id,
-        initialData.employee?.id,
-        initialData.employee_id,
-      ].filter((v) => v !== null && v !== undefined && v !== "");
+    if (initialData) {
 
-      const matched =
-        employeeOptions.find((e) =>
-          rawCandidates.some(
-            (c) =>
-              String(e.id) === String(c) ||
-              String(e.user_id ?? "") === String(c),
-          ),
-        ) || null;
-
-      setEmployeeId(
-        matched ? String(matched.id) : String(rawCandidates[0] ?? ""),
-      );
+      setEmployeeId(String(initialData.employee_id || ""));
       setDate(
         initialData.date
           ? normaliseDateForInput(initialData.date)
@@ -338,7 +319,7 @@ const ManualAttendanceModal = ({
         setProjectTimes({});
       }
     } else {
-      // reset for add
+      // reset for a completely fresh add
       setEmployeeId("");
       setDate(new Date().toISOString().split("T")[0]);
       setPunchInTime("");
@@ -359,7 +340,7 @@ const ManualAttendanceModal = ({
     setSearchResults([]);
     setShowSearchResults(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, isEdit, initialData, employeeOptions]);
+  }, [isOpen, initialData, employeeOptions]);
 
   // Fetch projects when employee changes
   useEffect(() => {
@@ -462,17 +443,14 @@ const ManualAttendanceModal = ({
     }
   }, [punchInTime, punchOutTime, date, isOpen, isEdit, hasUserEditedTimes]);
 
-  // Sum project times
-  useEffect(() => {
-    let total = 0;
-    Object.values(projectTimes).forEach((t) => {
-      if (t) {
-        const n = parseFloat(t);
-        if (!isNaN(n)) total += n;
-      }
-    });
-    setTotalHours(Math.round(total * 100) / 100);
-  }, [projectTimes]);
+  // Sum project times (only for projects shown in the list)
+useEffect(() => {
+  const total = projects.reduce(
+    (sum, p) => sum + (parseFloat(projectTimes[p.id]) || 0),
+    0,
+  );
+  setTotalHours(Math.round(total * 100) / 100);
+}, [projects, projectTimes]);
 
   const locationRequestRef = useRef(0);
 
@@ -656,11 +634,7 @@ const ManualAttendanceModal = ({
   };
 
   const getSelectedEmployee = () =>
-    employeeOptions.find(
-      (e) =>
-        String(e.id) === String(employeeId) ||
-        String(e.user_id ?? "") === String(employeeId),
-    );
+    employeeOptions.find((e) => String(e.id) === String(employeeId))
 
   const validate = () => {
     const errs = {};
