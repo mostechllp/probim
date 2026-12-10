@@ -124,6 +124,24 @@ const isDeletableRecord = (record) => {
   return !NON_DELETABLE_STATUSES.includes(status);
 };
 
+const findEmployeeOption = (record, options) => {
+  const same = (a, b) =>
+    a != null && a !== "" && b != null && String(a) === String(b);
+
+  const userId = record.user_id ?? record.userid ?? record.raw?.user?.id;
+  const empId = record.employee_id ?? record.raw?.employee_id;
+  const code = record.employee_code;
+  const name = String(record.name || record.employee_name || "").trim().toLowerCase();
+  const byName = options.filter((o) => o.name.trim().toLowerCase() === name);
+
+  return (
+    options.find((o) => same(o.user_id, userId)) ||
+    options.find((o) => same(o.id, empId)) ||
+    options.find((o) => same(o.code, code)) ||
+    (byName.length === 1 ? byName[0] : null)
+  );
+};
+
 // ─── Component ──────────────────────────────────────────────────────────
 const Attendances = () => {
   const dispatch = useDispatch();
@@ -146,6 +164,7 @@ const Attendances = () => {
 
   // ─── Manual Add/Edit/Delete state ──────────────────────────────
   const [showManualModal, setShowManualModal] = useState(false);
+  const [manualPrefill, setManualPrefill] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState(null);
@@ -335,10 +354,30 @@ const Attendances = () => {
   };
 
   // ─── Modal openers ───────────────────────────────────────────────────
-  const openManualModal = () => {
+   const openManualModal = () => {
     setSelectedRecord(null);
+    setManualPrefill(null); // ✅ Clear prefill for manual "Add" button
     setShowManualModal(true);
   };
+
+  const openAddForEmployee = (record) => {
+  const emp = findEmployeeOption(record, employeeOptions);
+
+  if (!emp) {
+    console.log("No employee match:", record.raw, employeeOptions);
+  }
+
+  setSelectedRecord(null);
+  setManualPrefill({
+    mode: "add",
+    employee_id: emp?.id ?? "",
+    date: record.date || record.log_date || record.attendance_date,
+    punch_in: "",
+    punch_out: "",
+    location: null,
+  });
+  setShowManualModal(true);
+};
 
   const openEditAttendanceModal = async (record) => {
     const realId = record.attendance_id ?? record.id ?? null;
@@ -1767,18 +1806,14 @@ const Attendances = () => {
                                     </p>
                                   </div>
                                 </div>
-                                <div className="flex justify-end gap-2 mt-2 pt-2 border-t border-gray-200/50 dark:border-gray-600/50">
+                                                                <div className="flex justify-end gap-2 mt-2 pt-2 border-t border-gray-200/50 dark:border-gray-600/50">
                                   <button
-                                    onClick={() =>
-                                      openEditAttendanceModal(record)
-                                    }
-                                    disabled={editFetching}
-                                    className="p-1 rounded hover:bg-blue-100 dark:hover:bg-blue-900/30 text-blue-500 transition-colors disabled:opacity-40"
-                                    title="Edit / Mark attendance"
+                                    onClick={() => openAddForEmployee(record)}
+                                    className="px-3 py-1.5 bg-green-500 text-white rounded-lg text-xs font-medium hover:bg-green-600 transition-colors flex items-center gap-1"
+                                    title="Add Attendance"
                                   >
-                                    <FileEdit size={13} />
+                                    <FilePlus size={13} /> Add
                                   </button>
-                                  {/* No delete for absent rows */}
                                 </div>
                               </div>
                             );
@@ -1982,23 +2017,31 @@ const Attendances = () => {
                               </span>
                             </td>
                             <td className="px-2 py-1.5">
-                              <div className="flex items-center justify-center gap-1">
-                                <button
-                                  onClick={() =>
-                                    openEditAttendanceModal(record)
-                                  }
-                                  className="p-1 rounded hover:bg-blue-100 dark:hover:bg-blue-900/30 text-blue-500 transition-colors"
-                                  title="Edit"
-                                >
-                                  <FileEdit size={12} />
-                                </button>
-                                {deletable && (
+                                                            <div className="flex items-center justify-center gap-1">
+                                {deletable ? (
+                                  <>
+                                    <button
+                                      onClick={() => openEditAttendanceModal(record)}
+                                      className="p-1 rounded hover:bg-blue-100 dark:hover:bg-blue-900/30 text-blue-500 transition-colors"
+                                      title="Edit"
+                                    >
+                                      <FileEdit size={12} />
+                                    </button>
+                                    <button
+                                      onClick={() => openDeleteModal(record)}
+                                      className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition-colors"
+                                      title="Delete"
+                                    >
+                                      <Trash size={12} />
+                                    </button>
+                                  </>
+                                ) : (
                                   <button
-                                    onClick={() => openDeleteModal(record)}
-                                    className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition-colors"
-                                    title="Delete"
+                                    onClick={() => openAddForEmployee(record)}
+                                    className="px-2 py-1 bg-green-500 text-white rounded text-[10px] font-medium hover:bg-green-600 transition-colors flex items-center gap-1"
+                                    title="Add Attendance"
                                   >
-                                    <Trash size={12} />
+                                    <FilePlus size={10} /> Add
                                   </button>
                                 )}
                               </div>
@@ -2051,6 +2094,7 @@ const Attendances = () => {
           setShowManualModal(false);
           setShowEditModal(false);
           setSelectedRecord(null);
+          setManualPrefill(null); 
         }}
         onSubmit={showEditModal ? handleEditSubmit : handleManualSubmit}
         submitting={showEditModal ? editSubmitting : manualSubmitting}
@@ -2059,30 +2103,7 @@ const Attendances = () => {
           showEditModal && selectedRecord
             ? {
                 ...selectedRecord,
-                employee_id: (() => {
-                  const candidates = [
-                    selectedRecord.user?.id,
-                    selectedRecord.user_id,
-                    selectedRecord.userid,
-                    selectedRecord.employee?.id,
-                    selectedRecord.employee_id,
-                    selectedRecord.employee_code,
-                  ].filter((v) => v !== null && v !== undefined && v !== "");
-
-                  const matched =
-                    employeeOptions.find((opt) =>
-                      candidates.some(
-                        (c) =>
-                          String(opt.id) === String(c) ||
-                          String(opt.user_id ?? "") === String(c) ||
-                          String(opt.code ?? "") === String(c),
-                      ),
-                    ) || null;
-
-                  return matched
-                    ? String(matched.id)
-                    : String(candidates[0] ?? "");
-                })(),
+                employee_id: findEmployeeOption(selectedRecord, employeeOptions)?.id ?? "",
                 user_id:
                   selectedRecord.user_id ??
                   selectedRecord.userid ??
@@ -2103,7 +2124,7 @@ const Attendances = () => {
                 timezone: selectedRecord.timezone || null,
                 project_times: selectedRecord.project_times || [],
               }
-            : null
+            : manualPrefill
         }
       />
 
