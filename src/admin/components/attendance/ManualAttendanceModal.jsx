@@ -135,10 +135,10 @@ const formatTimeOnly = (timeStr) => {
 const stripSeconds = (t) => {
   if (!t) return "";
   const str = String(t).trim();
-  
+
   // If it's a full datetime (contains a space), take only the time part
   const timePart = str.includes(" ") ? str.split(" ")[1] : str;
-  
+
   const parts = timePart.split(":");
   if (parts.length >= 2) {
     return `${String(parts[0]).padStart(2, "0")}:${String(parts[1]).padStart(2, "0")}`;
@@ -288,25 +288,27 @@ const ManualAttendanceModal = ({
     if (!isOpen) return;
 
     if (isEdit) {
-  const rawCandidates = [
-    initialData.user?.id,             
-    initialData.user_id,              
-    initialData.userid,              
-    initialData.user?.employee?.id,   
-    initialData.employee?.id,        
-    initialData.employee_id,         
-  ].filter((v) => v !== null && v !== undefined && v !== "");
+      const rawCandidates = [
+        initialData.user?.id,
+        initialData.user_id,
+        initialData.userid,
+        initialData.user?.employee?.id,
+        initialData.employee?.id,
+        initialData.employee_id,
+      ].filter((v) => v !== null && v !== undefined && v !== "");
 
-  const matched =
-    employeeOptions.find((e) =>
-      rawCandidates.some(
-        (c) =>
-          String(e.id) === String(c) ||
-          String(e.user_id ?? "") === String(c),
-      ),
-    ) || null;
+      const matched =
+        employeeOptions.find((e) =>
+          rawCandidates.some(
+            (c) =>
+              String(e.id) === String(c) ||
+              String(e.user_id ?? "") === String(c),
+          ),
+        ) || null;
 
-  setEmployeeId(matched ? String(matched.id) : String(rawCandidates[0] ?? ""));
+      setEmployeeId(
+        matched ? String(matched.id) : String(rawCandidates[0] ?? ""),
+      );
       setDate(
         initialData.date
           ? normaliseDateForInput(initialData.date)
@@ -358,36 +360,36 @@ const ManualAttendanceModal = ({
   }, [isOpen, isEdit, initialData, employeeOptions]);
 
   // Fetch projects when employee changes
- useEffect(() => {
-  if (!isOpen || !employeeId) {
-    setProjects([]);
-    return;
-  }
+  useEffect(() => {
+    if (!isOpen || !employeeId) {
+      setProjects([]);
+      return;
+    }
 
-  // Look up the option that matches what's currently selected
-  const selected = employeeOptions.find(
-    (e) =>
-      String(e.id) === String(employeeId) ||
-      String(e.user_id ?? "") === String(employeeId),
-  );
-
-  // ⛔ If we can't find a matching employee option, do NOT hit the API
-  // with a random id (the "100" case). Just clear projects.
-  if (!selected) {
-    console.warn(
-      "[ManualAttendanceModal] Cannot resolve employee for projects fetch. employeeId =",
-      employeeId,
+    // Look up the option that matches what's currently selected
+    const selected = employeeOptions.find(
+      (e) =>
+        String(e.id) === String(employeeId) ||
+        String(e.user_id ?? "") === String(employeeId),
     );
-    setProjects([]);
-    return;
-  }
 
-  const projectLookupId =
-    selected.user_id ??  // ✅ 60
-    selected.id;         // ✅ 41
+    // ⛔ If we can't find a matching employee option, do NOT hit the API
+    // with a random id (the "100" case). Just clear projects.
+    if (!selected) {
+      console.warn(
+        "[ManualAttendanceModal] Cannot resolve employee for projects fetch. employeeId =",
+        employeeId,
+      );
+      setProjects([]);
+      return;
+    }
 
-  fetchProjects(projectLookupId);
-}, [isOpen, employeeId, employeeOptions]);
+    const projectLookupId =
+      selected.user_id ?? // ✅ 60
+      selected.id; // ✅ 41
+
+    fetchProjects(projectLookupId);
+  }, [isOpen, employeeId, employeeOptions]);
 
   const fetchProjects = async (empId) => {
     try {
@@ -446,10 +448,10 @@ const ManualAttendanceModal = ({
     }
   }, [isOpen]);
 
- useEffect(() => {
+  useEffect(() => {
     if (isOpen && punchInTime && punchOutTime) {
       calculateWorkingHours(punchInTime, punchOutTime, date);
-      
+
       // ✅ Only reset project times if the user manually changed the times
       if (isEdit && hasUserEditedTimes) {
         setProjectTimes({});
@@ -470,7 +472,7 @@ const ManualAttendanceModal = ({
     setTotalHours(Math.round(total * 100) / 100);
   }, [projectTimes]);
 
-   const locationRequestRef = useRef(0);
+  const locationRequestRef = useRef(0);
 
   // Ignore a pending request if the modal is closed or unmounted
   useEffect(() => {
@@ -651,14 +653,14 @@ const ManualAttendanceModal = ({
     }
   };
 
- const getSelectedEmployee = () =>
-  employeeOptions.find(
-    (e) =>
-      String(e.id) === String(employeeId) ||
-      String(e.user_id ?? "") === String(employeeId),
-  );
+  const getSelectedEmployee = () =>
+    employeeOptions.find(
+      (e) =>
+        String(e.id) === String(employeeId) ||
+        String(e.user_id ?? "") === String(employeeId),
+    );
 
-    const validate = () => {
+  const validate = () => {
     const errs = {};
     if (!employeeId) errs.employee_id = "Employee is required";
     if (!date) errs.date = "Date is required";
@@ -674,7 +676,7 @@ const ManualAttendanceModal = ({
       // 1. Check for Future Date
       if (date > todayStr) {
         errs.date = "Future dates are not allowed.";
-      } 
+      }
       // 2. Check for Future Time (only if the selected date is today)
       else if (date === todayStr) {
         if (punchInTime) {
@@ -760,11 +762,7 @@ const ManualAttendanceModal = ({
   if (!isOpen) return null;
 
   const isSubmitDisabled =
-    submitting ||
-    !employeeId ||
-    !punchInTime ||
-    !punchOutTime ||
-    !location;
+    submitting || !employeeId || !punchInTime || !punchOutTime || !location;
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4 animate-fade-in">
@@ -892,28 +890,28 @@ const ManualAttendanceModal = ({
               <i className="fas fa-map-marker-alt text-green-500 mr-1"></i>
               Location <span className="text-red-500">*</span>
             </label>
-             {!location ? (
-  <button
-    type="button"
-    onClick={getCurrentLocation}
-    disabled={isLoadingLocation}
-    className={`w-full py-3 px-4 border rounded-lg transition-all flex items-center justify-center gap-2 font-medium ${
-      isLoadingLocation
-        ? "bg-blue-500/20 border-blue-500/40 text-blue-700 dark:text-blue-300 cursor-wait"
-        : "bg-blue-500/10 border-blue-500/20 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
-    }`}
-  >
-    {isLoadingLocation ? (
-      <>
-        <i className="fas fa-spinner fa-spin text-lg"></i>
-        <span>Fetching location...</span>
-      </>
-    ) : (
-      <>
-        <i className="fas fa-location-dot"></i> Get Current Location
-      </>
-    )}
-  </button>
+            {!location ? (
+              <button
+                type="button"
+                onClick={getCurrentLocation}
+                disabled={isLoadingLocation}
+                className={`w-full py-3 px-4 border rounded-lg transition-all flex items-center justify-center gap-2 font-medium ${
+                  isLoadingLocation
+                    ? "bg-blue-500/20 border-blue-500/40 text-blue-700 dark:text-blue-300 cursor-wait"
+                    : "bg-blue-500/10 border-blue-500/20 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+                }`}
+              >
+                {isLoadingLocation ? (
+                  <>
+                    <i className="fas fa-spinner fa-spin text-lg"></i>
+                    <span>Fetching location...</span>
+                  </>
+                ) : (
+                  <>
+                    <i className="fas fa-location-dot"></i> Get Current Location
+                  </>
+                )}
+              </button>
             ) : (
               <div className="bg-[var(--surface2)] rounded-lg p-3 border border-[var(--border)]">
                 <div className="flex items-start justify-between gap-2">
@@ -1028,19 +1026,25 @@ const ManualAttendanceModal = ({
                   return (
                     <div
                       key={p.id}
-                      className={`flex items-center justify-between bg-[var(--surface2)] p-2.5 rounded-lg border ${
+                      className={`flex items-center justify-between gap-3 bg-[var(--surface2)] p-2.5 rounded-lg border ${
                         parseFloat(val) > 0
                           ? "border-green-500/30"
                           : "border-gray-300/30 dark:border-gray-600/30"
                       }`}
                     >
+                      {/* ✅ Let the project name shrink instead of pushing the inputs */}
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-[var(--text)] truncate">
+                        <p
+                          className="text-sm font-semibold text-[var(--text)] truncate"
+                          title={p.name}
+                        >
                           {p.name}
                         </p>
                       </div>
+
+                      {/* ✅ Prevent the input + label block from shrinking */}
                       <div className="flex items-center gap-2 flex-shrink-0">
-                        <div className="w-32">
+                        <div className="w-28 md:w-32">
                           <TimeInputWorking
                             value={val}
                             onChange={(e) =>
@@ -1049,7 +1053,7 @@ const ManualAttendanceModal = ({
                             maxHours={maxWorkingHours}
                           />
                         </div>
-                        <span className="text-xs text-[var(--muted)] w-16 text-right">
+                        <span className="text-xs text-[var(--muted)] w-20 text-right whitespace-nowrap">
                           {formatTimeDisplay(val)}
                         </span>
                       </div>
@@ -1062,8 +1066,6 @@ const ManualAttendanceModal = ({
               <p className="text-xs text-red-500 mt-1">{errors.projects}</p>
             )}
           </div>
-
-        
         </form>
 
         {/* Footer */}
