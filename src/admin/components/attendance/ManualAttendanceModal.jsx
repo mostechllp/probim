@@ -279,6 +279,8 @@ const ManualAttendanceModal = ({
   const [showSearchResults, setShowSearchResults] = useState(false);
   const searchTimeoutRef = useRef(null);
 
+  const [hasUserEditedTimes, setHasUserEditedTimes] = useState(false);
+
   const isEdit = !!initialData;
 
   // Initialise form when opened
@@ -439,10 +441,22 @@ const ManualAttendanceModal = ({
   };
 
   useEffect(() => {
+    if (isOpen) {
+      setHasUserEditedTimes(false);
+    }
+  }, [isOpen]);
+
+ useEffect(() => {
     if (isOpen && punchInTime && punchOutTime) {
       calculateWorkingHours(punchInTime, punchOutTime, date);
+      
+      // ✅ Only reset project times if the user manually changed the times
+      if (isEdit && hasUserEditedTimes) {
+        setProjectTimes({});
+        setHasUserEditedTimes(false); // Reset flag so it doesn't loop
+      }
     }
-  }, [punchInTime, punchOutTime, date, isOpen]);
+  }, [punchInTime, punchOutTime, date, isOpen, isEdit, hasUserEditedTimes]);
 
   // Sum project times
   useEffect(() => {
@@ -644,7 +658,7 @@ const ManualAttendanceModal = ({
       String(e.user_id ?? "") === String(employeeId),
   );
 
-  const validate = () => {
+    const validate = () => {
     const errs = {};
     if (!employeeId) errs.employee_id = "Employee is required";
     if (!date) errs.date = "Date is required";
@@ -653,6 +667,42 @@ const ManualAttendanceModal = ({
     if (!location || !location.latitude || !location.longitude)
       errs.location = "Location is required";
 
+    // ─── NEW DATE/TIME VALIDATIONS ─────────────────────────────────────
+    if (date) {
+      const todayStr = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
+
+      // 1. Check for Future Date
+      if (date > todayStr) {
+        errs.date = "Future dates are not allowed.";
+      } 
+      // 2. Check for Future Time (only if the selected date is today)
+      else if (date === todayStr) {
+        if (punchInTime) {
+          const now = new Date();
+          const currentHHMM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+          if (punchInTime > currentHHMM) {
+            errs.punch_in = "Punch-in time cannot be in the future.";
+          }
+        }
+
+        if (punchOutTime) {
+          const now = new Date();
+          const currentHHMM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+          if (punchOutTime > currentHHMM) {
+            errs.punch_out = "Punch-out time cannot be in the future.";
+          }
+        }
+      }
+
+      // 3. Basic Time Order Check (Punch Out must be after Punch In)
+      if (punchInTime && punchOutTime && punchOutTime < punchInTime) {
+        // If it's the same day and punch out is earlier, throw an error.
+        // (If overnight shifts are allowed, you might want to skip this check)
+        errs.punch_out = "Punch-out time must be after punch-in time.";
+      }
+    }
+
+    // ─── PROJECT VALIDATIONS ───────────────────────────────────────────
     if (projects.length > 0) {
       const anyFilled = projects.some(
         (p) => parseFloat(projectTimes[p.id] || 0) > 0,
@@ -795,7 +845,10 @@ const ManualAttendanceModal = ({
               <input
                 type="time"
                 value={punchInTime}
-                onChange={(e) => setPunchInTime(e.target.value)}
+                onChange={(e) => {
+                  setPunchInTime(e.target.value);
+                  setHasUserEditedTimes(true);
+                }}
                 step="60"
                 className={`w-full px-3 py-2 bg-[var(--surface2)] border rounded-lg text-[var(--text)] text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent ${
                   errors.punch_in ? "border-red-500" : "border-[var(--border)]"
@@ -818,7 +871,10 @@ const ManualAttendanceModal = ({
               <input
                 type="time"
                 value={punchOutTime}
-                onChange={(e) => setPunchOutTime(e.target.value)}
+                onChange={(e) => {
+                  setPunchOutTime(e.target.value);
+                  setHasUserEditedTimes(true);
+                }}
                 step="60"
                 className={`w-full px-3 py-2 bg-[var(--surface2)] border rounded-lg text-[var(--text)] text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent ${
                   errors.punch_out ? "border-red-500" : "border-[var(--border)]"
