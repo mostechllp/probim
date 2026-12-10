@@ -18,19 +18,10 @@ import {
   fetchAttendanceById,
 } from "../store/slices/attendanceSlice";
 import { fetchEmployees } from "../store/slices/employeeSlice";
-import {
-  FileEdit,
-  FilePlus,
-  Trash,
-  X,
-  Calendar as CalendarIcon,
-  Clock,
-  User as UserIcon,
-  Save,
-} from "lucide-react";
+import { FileEdit, FilePlus, Trash } from "lucide-react";
 import ManualAttendanceModal from "../components/attendance/ManualAttendanceModal";
 
-// Update the getStatusColor function
+// ─── Status helpers ─────────────────────────────────────────────────────
 const getStatusColor = (status) => {
   if (!status) return "bg-gray-200 dark:bg-gray-600";
 
@@ -58,7 +49,7 @@ const getStatusColor = (status) => {
   return "bg-gray-400";
 };
 
-// Helper to parse date from DD/MM/YYYY to Date object
+// Date helpers
 const parseDateFromString = (dateStr) => {
   if (!dateStr) return null;
 
@@ -78,7 +69,6 @@ const parseDateFromString = (dateStr) => {
   return null;
 };
 
-// Helper to format date to DD/MM/YYYY for comparison
 const formatDateToDDMMYYYY = (date) => {
   if (!date) return "";
   const d = date instanceof Date ? date : new Date(date);
@@ -89,7 +79,6 @@ const formatDateToDDMMYYYY = (date) => {
   return `${day}/${month}/${year}`;
 };
 
-// Helper to format date from YYYY-MM-DD to DD/MM/YYYY
 const formatDateToDisplay = (dateStr) => {
   if (!dateStr) return "";
   if (dateStr.includes("/")) return dateStr;
@@ -102,6 +91,40 @@ const formatDateToDisplay = (dateStr) => {
   return dateStr;
 };
 
+// ─── Deletable check (only real attendance records can be deleted) ──────
+const NON_DELETABLE_STATUSES = [
+  "absent",
+  "absentee",
+  "weekly off",
+  "weeklyoff",
+  "holiday",
+  "leave",
+];
+
+const getStatusString = (record) => {
+  if (!record) return "";
+  if (record.status) return String(record.status).toLowerCase().trim();
+  if (
+    record.punch_in &&
+    record.punch_in !== "--" &&
+    record.punch_in !== "-" &&
+    record.punch_in !== ""
+  ) {
+    if (record.lateBy && record.lateBy > 0) return "late";
+    return "present";
+  }
+  return "absent";
+};
+
+const isDeletableRecord = (record) => {
+  if (!record) return false;
+  const rowId = record.attendance_id ?? record.id;
+  if (rowId === null || rowId === undefined) return false;
+  const status = getStatusString(record);
+  return !NON_DELETABLE_STATUSES.includes(status);
+};
+
+// ─── Component ──────────────────────────────────────────────────────────
 const Attendances = () => {
   const dispatch = useDispatch();
   const { records, punchInToday, lateComers, absentees, loading, stats } =
@@ -117,7 +140,6 @@ const Attendances = () => {
   const [dayData, setDayData] = useState([]);
   const [monthData, setMonthData] = useState([]);
   const [employeeFilter, setEmployeeFilter] = useState("all");
-  const [refreshLoading, setRefreshLoading] = useState(false);
   const [pendingDate, setPendingDate] = useState(null);
   const [pendingDayModal, setPendingDayModal] = useState(false);
   const [editFetching, setEditFetching] = useState(false);
@@ -133,9 +155,8 @@ const Attendances = () => {
 
   const calendarRef = useRef(null);
 
-  // Get unique employees for filter
+  // ─── Build unique employees from records ─────────────────────────────
   const uniqueEmployeesMap = new Map();
-
   const safeRecords = Array.isArray(records) ? records : [];
 
   safeRecords.forEach((record) => {
@@ -167,15 +188,16 @@ const Attendances = () => {
 
   const uniqueEmployees = Array.from(uniqueEmployeesMap.values());
 
+  // ─── Employee options for manual modal ───────────────────────────────
   const employeeOptions = useMemo(() => {
     const list = Array.isArray(employees) ? employees : [];
     const mapped = list.length
       ? list.map((e) => {
-          // Prefer numeric employee row id; fall back to user id
           const id = e.id ?? e.user_id ?? e.userid ?? e.user?.id ?? null;
           return {
             id: id !== null ? String(id) : "",
             user_id: e.user_id ?? e.userid ?? e.user?.id ?? null,
+            code: e.employee_id ?? null,
             name:
               e.name ||
               `${e.first_name || ""} ${e.last_name || ""}`.trim() ||
@@ -186,12 +208,13 @@ const Attendances = () => {
       : uniqueEmployees.map((e) => ({
           id: String(e.id),
           user_id: e.user_id ?? null,
+          code: null,
           name: e.name,
         }));
     return mapped.filter((e) => e.id);
   }, [employees, uniqueEmployees]);
 
-  // Fetch attendance data on mount and when month changes
+  // ─── Data fetching ────────────────────────────────────────────────────
   useEffect(() => {
     const year = selectedMonth.getFullYear();
     const month = selectedMonth.getMonth() + 1;
@@ -237,6 +260,7 @@ const Attendances = () => {
     }
   }, [safeRecords, pendingDate, pendingDayModal]);
 
+  // ─── Status helpers ──────────────────────────────────────────────────
   const formatStatus = (status) => {
     if (!status) return "";
 
@@ -245,19 +269,41 @@ const Attendances = () => {
     if (normalized === "weeklyoff" || normalized === "weekly off") {
       return "Weekly Off";
     }
-
     if (normalized === "halfday" || normalized === "half day") {
       return "Half Day";
     }
-
     if (normalized === "fullday" || normalized === "full day") {
       return "Full Day";
     }
-
     return normalized.charAt(0).toUpperCase() + normalized.slice(1);
   };
 
-  // ─── Helpers ─────────────────────────────────────────────────────
+  const getRecordStatus = (record) => {
+    if (record.status) return record.status;
+    if (
+      record.punch_in &&
+      record.punch_in !== "--" &&
+      record.punch_in !== "-" &&
+      record.punch_in !== ""
+    ) {
+      if (record.lateBy && record.lateBy > 0) return "Late";
+      return "Present";
+    }
+    return "Absent";
+  };
+
+  const isPresentStatus = (status) => {
+    const s = String(status || "").toLowerCase();
+    return (
+      s === "present" ||
+      s === "full day" ||
+      s === "fullday" ||
+      s === "half day" ||
+      s === "halfday"
+    );
+  };
+
+  // ─── Formatting helpers ──────────────────────────────────────────────
   const formatDateForInput = (dateStr) => {
     if (!dateStr) return "";
     if (dateStr.includes("-")) {
@@ -274,6 +320,7 @@ const Attendances = () => {
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     return "";
   };
+
   const refreshCalendarData = () => {
     const year = selectedMonth.getFullYear();
     const month = String(selectedMonth.getMonth() + 1).padStart(2, "0");
@@ -287,31 +334,35 @@ const Attendances = () => {
     dispatch(fetchAttendanceStats());
   };
 
+  // ─── Modal openers ───────────────────────────────────────────────────
   const openManualModal = () => {
     setSelectedRecord(null);
     setShowManualModal(true);
   };
 
   const openEditAttendanceModal = async (record) => {
-    // Set a minimal placeholder so the modal doesn't flash old data
+    const realId = record.attendance_id ?? record.id ?? null;
+
+    // Nothing to fetch from API → still open the edit modal so the admin
+    // can CREATE an attendance for that day using the same form.
+    if (realId === null || realId === undefined) {
+      setSelectedRecord(record);
+      setShowEditModal(true);
+      return;
+    }
+
     setSelectedRecord(null);
     setEditFetching(true);
 
     try {
-      // Fetch the freshest, complete record from the API
-      const fresh = await dispatch(fetchAttendanceById(record.id)).unwrap();
-
-      // Merge with the list row so any field the GET doesn't return
-      // (e.g. cached status, avatar helpers, etc.) is still available.
+      const fresh = await dispatch(fetchAttendanceById(realId)).unwrap();
       setSelectedRecord({
         ...record,
         ...fresh,
-        // Preserve numeric attendance PK for the update call
-        id: fresh?.id ?? record.id,
+        id: fresh?.id ?? realId,
       });
       setShowEditModal(true);
     } catch (err) {
-      // Fallback: open with whatever we have from the list
       console.warn(
         "[Attendances] fetchAttendanceById failed, falling back to row data:",
         err,
@@ -330,11 +381,18 @@ const Attendances = () => {
   };
 
   const openDeleteModal = (record) => {
+    if (!isDeletableRecord(record)) {
+      showToast(
+        "This row has no attendance record to delete.",
+        "info",
+      );
+      return;
+    }
     setSelectedRecord(record);
     setShowDeleteModal(true);
   };
 
-  // ─── Submit handlers ─────────────────────────────────────────────
+  // ─── Submit handlers ─────────────────────────────────────────────────
   const handleManualSubmit = async (payload) => {
     setManualSubmitting(true);
     try {
@@ -393,10 +451,10 @@ const Attendances = () => {
     }
   };
 
-  const { getDayStatus, tileContent, tileClassName } = useMemo(() => {
+  // ─── Calendar tiles ──────────────────────────────────────────────────
+  const { tileContent, tileClassName } = useMemo(() => {
     const getDayStatusFn = (date) => {
       const dateStrDDMMYYYY = formatDateToDDMMYYYY(date);
-
       const year = date.getFullYear();
       const month = String(date.getMonth() + 1).padStart(2, "0");
       const day = String(date.getDate()).padStart(2, "0");
@@ -404,11 +462,8 @@ const Attendances = () => {
 
       const dayRecords = safeRecords.filter((r) => {
         const recordDate = r.date || r.log_date || r.attendance_date;
-
         if (!recordDate) return false;
-
         const recordDateStr = String(recordDate);
-
         return (
           recordDateStr === dateStrDDMMYYYY ||
           recordDateStr === dateStrApi ||
@@ -417,11 +472,7 @@ const Attendances = () => {
       });
 
       if (dayRecords.length === 0) {
-        return {
-          status: "no-data",
-          count: 0,
-          records: [],
-        };
+        return { status: "no-data", count: 0, records: [] };
       }
 
       const apiStatus =
@@ -437,12 +488,8 @@ const Attendances = () => {
 
     const tileContentFn = ({ date, view }) => {
       if (view !== "month") return null;
-
       const dayInfo = getDayStatusFn(date);
-
-      if (dayInfo.status === "no-data") {
-        return null;
-      }
+      if (dayInfo.status === "no-data") return null;
 
       const status = String(dayInfo.status).toLowerCase().trim();
       const displayStatus = formatStatus(dayInfo.status);
@@ -455,7 +502,6 @@ const Attendances = () => {
           </div>
         );
       }
-
       if (status === "holiday") {
         return (
           <div className="attendance-status attendance-status-holiday">
@@ -464,7 +510,6 @@ const Attendances = () => {
           </div>
         );
       }
-
       if (
         status === "present" ||
         status === "presentt" ||
@@ -478,7 +523,6 @@ const Attendances = () => {
           </div>
         );
       }
-
       if (status === "absent" || status === "absentee") {
         return (
           <div className="attendance-status attendance-status-absent">
@@ -487,7 +531,6 @@ const Attendances = () => {
           </div>
         );
       }
-
       if (status === "late") {
         return (
           <div className="attendance-status attendance-status-late">
@@ -496,7 +539,6 @@ const Attendances = () => {
           </div>
         );
       }
-
       if (status === "halfday" || status === "half day") {
         return (
           <div className="attendance-status attendance-status-halfday">
@@ -505,7 +547,6 @@ const Attendances = () => {
           </div>
         );
       }
-
       if (status === "fullday" || status === "full day") {
         return (
           <div className="attendance-status attendance-status-present">
@@ -514,7 +555,6 @@ const Attendances = () => {
           </div>
         );
       }
-
       if (status === "leave") {
         return (
           <div className="attendance-status attendance-status-leave">
@@ -523,26 +563,22 @@ const Attendances = () => {
           </div>
         );
       }
-
       return (
         <div className="attendance-status">
           <span>{displayStatus}</span>
         </div>
       );
     };
+
     const tileClassNameFn = ({ date, view }) => {
       if (view !== "month") return "";
-
       const dayInfo = getDayStatusFn(date);
       const today = isToday(date);
-
       let classes = "react-calendar__tile";
 
       if (today) {
         classes += " today-highlight";
-        if (dayInfo.status === "holiday") {
-          classes += " tile-holiday";
-        }
+        if (dayInfo.status === "holiday") classes += " tile-holiday";
         return classes;
       }
 
@@ -581,19 +617,14 @@ const Attendances = () => {
       return classes;
     };
 
-    return {
-      getDayStatus: getDayStatusFn,
-      tileContent: tileContentFn,
-      tileClassName: tileClassNameFn,
-    };
+    return { tileContent: tileContentFn, tileClassName: tileClassNameFn };
   }, [safeRecords]);
 
+  // ─── Avatar helpers ──────────────────────────────────────────────────
   const getEmployeeAvatarUrl = (record, employees) => {
     if (!employees || !employees.length) return null;
-
     const employeeId =
       record.employee_id || record.user_id || record.userid || record.id;
-
     const employee = employees.find((e) => {
       const empId = e.id || e.employee_id || e.user_id;
       return (
@@ -602,7 +633,6 @@ const Attendances = () => {
         String(e.user_id) === String(employeeId)
       );
     });
-
     if (!employee) {
       const empName = getEmployeeName(record);
       if (empName) {
@@ -617,7 +647,6 @@ const Attendances = () => {
       }
       return null;
     }
-
     const avatarValue =
       employee.avatar ||
       employee.avatar_path ||
@@ -628,12 +657,10 @@ const Attendances = () => {
 
   const getAvatarUrlFromValue = (avatarValue) => {
     if (!avatarValue) return null;
-
     if (typeof avatarValue === "object" && avatarValue.path) {
       const baseUrl = import.meta.env.VITE_API_URL?.replace("/api", "") || "";
       return `${baseUrl}/storage/${avatarValue.path}`;
     }
-
     if (typeof avatarValue === "string") {
       if (avatarValue.startsWith("/tmp/")) {
         const baseUrl = import.meta.env.VITE_API_URL?.replace("/api", "") || "";
@@ -641,7 +668,6 @@ const Attendances = () => {
       }
       if (avatarValue.startsWith("data:")) return avatarValue;
       if (avatarValue.startsWith("http")) return avatarValue;
-
       const baseUrl = import.meta.env.VITE_API_URL?.replace("/api", "") || "";
       if (avatarValue.startsWith("/storage/")) {
         return `${baseUrl}${avatarValue}`;
@@ -655,7 +681,6 @@ const Attendances = () => {
       }
       return `${baseUrl}/storage/${avatarValue}`;
     }
-
     return null;
   };
 
@@ -672,46 +697,28 @@ const Attendances = () => {
   const getStatusColorClass = (status) => {
     if (!status)
       return "bg-gray-100 dark:bg-gray-700/30 text-gray-600 dark:text-gray-400";
-
-    const statusLower = status.toLowerCase().trim();
-
+    const s = status.toLowerCase().trim();
     if (
-      statusLower === "present" ||
-      statusLower === "presentt" ||
-      statusLower === "ontime" ||
-      statusLower === "on time"
-    ) {
+      s === "present" ||
+      s === "presentt" ||
+      s === "ontime" ||
+      s === "on time"
+    )
       return "bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400";
-    }
-
-    if (statusLower === "full day" || statusLower === "fullday") {
+    if (s === "full day" || s === "fullday")
       return "bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400";
-    }
-
-    if (statusLower === "half day" || statusLower === "halfday") {
+    if (s === "half day" || s === "halfday")
       return "bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400";
-    }
-
-    if (statusLower === "late") {
+    if (s === "late")
       return "bg-yellow-100 dark:bg-yellow-900/30 text-yellow-600 dark:text-yellow-400";
-    }
-
-    if (statusLower === "weekly off" || statusLower === "weeklyoff") {
+    if (s === "weekly off" || s === "weeklyoff")
       return "bg-pink-100 dark:bg-pink-900/30 text-pink-600 dark:text-pink-400";
-    }
-
-    if (statusLower === "holiday") {
+    if (s === "holiday")
       return "bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400";
-    }
-
-    if (statusLower === "leave") {
+    if (s === "leave")
       return "bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400";
-    }
-
-    if (statusLower === "absent" || statusLower === "absentee") {
+    if (s === "absent" || s === "absentee")
       return "bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400";
-    }
-
     return "bg-gray-100 dark:bg-gray-700/30 text-gray-600 dark:text-gray-400";
   };
 
@@ -724,6 +731,7 @@ const Attendances = () => {
     );
   };
 
+  // ─── Day / month click handlers ──────────────────────────────────────
   const handleDayClick = (date) => {
     const dateStr = formatDateToDDMMYYYY(date);
     const currentMonth = selectedMonth.getMonth();
@@ -743,9 +751,7 @@ const Attendances = () => {
       );
     });
 
-    if (dayRecords.length === 0) {
-      return;
-    }
+    if (dayRecords.length === 0) return;
 
     setDayData(dayRecords);
     setSelectedDate(date);
@@ -762,18 +768,18 @@ const Attendances = () => {
       if (dateStr.includes("/")) {
         const parts = dateStr.split("/");
         if (parts.length === 3) {
-          const recordMonth = parts[1];
-          const recordYear = parts[2];
-          return recordMonth === month && recordYear === String(year);
+          return (
+            parts[1] === month && parts[2] === String(year)
+          );
         }
       }
 
       if (dateStr.includes("-")) {
         const parts = dateStr.split("-");
         if (parts.length === 3) {
-          const recordMonth = parts[1];
-          const recordYear = parts[0];
-          return recordMonth === month && recordYear === String(year);
+          return (
+            parts[1] === month && parts[0] === String(year)
+          );
         }
       }
 
@@ -783,7 +789,6 @@ const Attendances = () => {
           date.getMonth() + 1 === parseInt(month) && date.getFullYear() === year
         );
       }
-
       return false;
     });
 
@@ -791,23 +796,7 @@ const Attendances = () => {
     setShowMonthModal(true);
   };
 
-  const getRecordStatus = (record) => {
-    if (record.status) {
-      return record.status;
-    }
-
-    if (
-      record.punch_in &&
-      record.punch_in !== "--" &&
-      record.punch_in !== "-" &&
-      record.punch_in !== ""
-    ) {
-      if (record.lateBy && record.lateBy > 0) return "Late";
-      return "Present";
-    }
-    return "Absent";
-  };
-
+  // ─── Employee name / department helpers ──────────────────────────────
   const getEmployeeName = (record) => {
     let name = record.name || record.employee_name || record.employeeName;
     if (!name && record.user) {
@@ -834,27 +823,27 @@ const Attendances = () => {
           return String(empId) === String(employeeFilter);
         });
 
+  const getDepartment = (record) => {
+    if (record.department) return record.department;
+    if (record.user?.department?.name) return record.user.department.name;
+    return "-";
+  };
+
+  // ─── Stats helpers ───────────────────────────────────────────────────
   const getEmployeeNamesForStats = (records, status) => {
     if (!records || records.length === 0) return [];
-
-    let filteredRecords = records.filter((r) => {
+    const filteredRecords = records.filter((r) => {
       const recordStatus = getRecordStatus(r);
       if (status === "present") return recordStatus === "Present";
       if (status === "late") return recordStatus === "Late";
       if (status === "absent") return recordStatus === "Absent";
       return false;
     });
-
-    const names = [...new Set(filteredRecords.map((r) => getEmployeeName(r)))];
-    return names;
+    return [...new Set(filteredRecords.map((r) => getEmployeeName(r)))];
   };
 
   const totalEmployees =
     stats?.totalActiveEmployees || stats?.total_employees || 0;
-  const punchedInCount = stats?.presentToday || stats?.present_today || 0;
-  const lateTodayCount =
-    stats?.punchedLate || stats?.lateToday || stats?.late_today || 0;
-  const absentTodayCount = stats?.absentToday || stats?.absent_today || 0;
   const punchOutCount = stats?.punchedOutToday || stats?.punched_out_today || 0;
 
   const todayStr = formatDateToDDMMYYYY(new Date());
@@ -887,23 +876,15 @@ const Attendances = () => {
       ? absentEmployeesFromStats
       : getEmployeeNamesForStats(todayRecords, "absent");
 
-  const getDepartment = (record) => {
-    if (record.department) return record.department;
-    if (record.user?.department?.name) return record.user.department.name;
-    return "-";
-  };
-
-  // Tooltip component with clickable "Show more"
+  // ─── Tooltip card ────────────────────────────────────────────────────
   const TooltipCard = ({ title, employees, color, icon }) => {
     const [showAll, setShowAll] = useState(false);
     const displayCount = 5;
-
     const normalizedEmployees = (employees || []).map((emp) =>
       typeof emp === "string"
         ? emp
         : emp?.name || emp?.employee_name || "Unknown",
     );
-
     const hasMore = normalizedEmployees.length > displayCount;
     const displayEmployees = showAll
       ? normalizedEmployees
@@ -918,7 +899,6 @@ const Attendances = () => {
         </div>
       );
     }
-
     return (
       <div className="mt-2 pt-2 border-t border-gray-200 dark:border-gray-600 max-h-[300px] overflow-y-auto scrollbar-thin">
         <p className="text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1 flex items-center gap-1">
@@ -958,42 +938,26 @@ const Attendances = () => {
     );
   };
 
-  // ─── INDIVIDUAL STAT CARDS WITH THEIR OWN TOOLTIPS ──────────────────────
-
   const PunchedInCard = ({ employees }) => {
     const [showTooltip, setShowTooltip] = useState(false);
-    let timeoutId = useRef(null);
+    const timeoutId = useRef(null);
     const count = employees?.length || 0;
-
-    const handleMouseEnter = () => {
+    const onEnter = () => {
       clearTimeout(timeoutId.current);
       setShowTooltip(true);
     };
-
-    const handleMouseLeave = () => {
-      timeoutId.current = setTimeout(() => {
-        setShowTooltip(false);
-      }, 300);
+    const onLeave = () => {
+      timeoutId.current = setTimeout(() => setShowTooltip(false), 300);
     };
-
-    const handleMobileClose = () => {
-      setShowTooltip(false);
-    };
-
-    useEffect(() => {
-      return () => {
-        if (timeoutId.current) {
-          clearTimeout(timeoutId.current);
-        }
-      };
-    }, []);
+    useEffect(
+      () => () => {
+        if (timeoutId.current) clearTimeout(timeoutId.current);
+      },
+      [],
+    );
 
     return (
-      <div
-        className="relative"
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-      >
+      <div className="relative" onMouseEnter={onEnter} onMouseLeave={onLeave}>
         <div className="bg-white dark:bg-gray-800 rounded-xl p-2.5 md:p-3 border border-gray-200 dark:border-gray-700 transition-all hover:-translate-y-0.5 hover:shadow-soft cursor-pointer">
           <div className="w-7 h-7 md:w-8 md:h-8 bg-blue-100 dark:bg-blue-900/30 rounded-lg flex items-center justify-center mb-1">
             <i className="fas fa-fingerprint text-blue-600 dark:text-blue-400 text-xs md:text-sm"></i>
@@ -1005,10 +969,8 @@ const Attendances = () => {
             Punched In
           </div>
         </div>
-
         {showTooltip && count > 0 && (
-          <div className="hidden md:block absolute top-full left-1/2 transform -translate-x-1/2 mt-2 z-50 w-64 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 p-3">
-            <div className="absolute -top-1.5 left-1/2 transform -translate-x-1/2 rotate-45 w-3 h-3 bg-white dark:bg-gray-800 border-t border-l border-gray-200 dark:border-gray-700"></div>
+          <div className="hidden md:block absolute top-full left-1/2 -translate-x-1/2 mt-2 z-50 w-64 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 p-3">
             <TooltipCard
               title="Present"
               employees={employees}
@@ -1017,27 +979,24 @@ const Attendances = () => {
             />
           </div>
         )}
-
         {showTooltip && count > 0 && (
           <div
             className="md:hidden fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
-            onClick={handleMobileClose}
+            onClick={() => setShowTooltip(false)}
           >
             <div
               className="w-full bg-white dark:bg-gray-800 rounded-t-2xl shadow-2xl p-4 max-h-[60vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="w-12 h-1 bg-gray-300 dark:bg-gray-600 rounded-full mx-auto mb-4"></div>
-
               <TooltipCard
                 title="Present"
                 employees={employees}
                 color="#22c55e"
                 icon="fa-check-circle"
               />
-
               <button
-                onClick={handleMobileClose}
+                onClick={() => setShowTooltip(false)}
                 className="mt-4 w-full py-2 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg text-sm font-medium"
               >
                 Close
@@ -1051,38 +1010,24 @@ const Attendances = () => {
 
   const LateCard = ({ employees }) => {
     const [showTooltip, setShowTooltip] = useState(false);
-    let timeoutId = useRef(null);
+    const timeoutId = useRef(null);
     const count = employees?.length || 0;
-
-    const handleMouseEnter = () => {
+    const onEnter = () => {
       clearTimeout(timeoutId.current);
       setShowTooltip(true);
     };
-
-    const handleMouseLeave = () => {
-      timeoutId.current = setTimeout(() => {
-        setShowTooltip(false);
-      }, 300);
+    const onLeave = () => {
+      timeoutId.current = setTimeout(() => setShowTooltip(false), 300);
     };
-
-    const handleMobileClose = () => {
-      setShowTooltip(false);
-    };
-
-    useEffect(() => {
-      return () => {
-        if (timeoutId.current) {
-          clearTimeout(timeoutId.current);
-        }
-      };
-    }, []);
+    useEffect(
+      () => () => {
+        if (timeoutId.current) clearTimeout(timeoutId.current);
+      },
+      [],
+    );
 
     return (
-      <div
-        className="relative"
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-      >
+      <div className="relative" onMouseEnter={onEnter} onMouseLeave={onLeave}>
         <div className="bg-white dark:bg-gray-800 rounded-xl p-2.5 md:p-3 border border-gray-200 dark:border-gray-700 transition-all hover:-translate-y-0.5 hover:shadow-soft cursor-pointer">
           <div className="w-7 h-7 md:w-8 md:h-8 bg-amber-100 dark:bg-amber-900/30 rounded-lg flex items-center justify-center mb-1">
             <i className="fas fa-clock text-amber-600 dark:text-amber-400 text-xs md:text-sm"></i>
@@ -1094,10 +1039,8 @@ const Attendances = () => {
             Late
           </div>
         </div>
-
         {showTooltip && count > 0 && (
-          <div className="hidden md:block absolute top-full left-1/2 transform -translate-x-1/2 mt-2 z-50 w-64 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 p-3">
-            <div className="absolute -top-1.5 left-1/2 transform -translate-x-1/2 rotate-45 w-3 h-3 bg-white dark:bg-gray-800 border-t border-l border-gray-200 dark:border-gray-700"></div>
+          <div className="hidden md:block absolute top-full left-1/2 -translate-x-1/2 mt-2 z-50 w-64 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 p-3">
             <TooltipCard
               title="Late"
               employees={employees}
@@ -1106,27 +1049,24 @@ const Attendances = () => {
             />
           </div>
         )}
-
         {showTooltip && count > 0 && (
           <div
             className="md:hidden fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
-            onClick={handleMobileClose}
+            onClick={() => setShowTooltip(false)}
           >
             <div
               className="w-full bg-white dark:bg-gray-800 rounded-t-2xl shadow-2xl p-4 max-h-[60vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="w-12 h-1 bg-gray-300 dark:bg-gray-600 rounded-full mx-auto mb-4"></div>
-
               <TooltipCard
                 title="Late"
                 employees={employees}
                 color="#eab308"
                 icon="fa-clock"
               />
-
               <button
-                onClick={handleMobileClose}
+                onClick={() => setShowTooltip(false)}
                 className="mt-4 w-full py-2 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg text-sm font-medium"
               >
                 Close
@@ -1140,38 +1080,24 @@ const Attendances = () => {
 
   const AbsentCard = ({ employees }) => {
     const [showTooltip, setShowTooltip] = useState(false);
-    let timeoutId = useRef(null);
+    const timeoutId = useRef(null);
     const count = employees?.length || 0;
-
-    const handleMouseEnter = () => {
+    const onEnter = () => {
       clearTimeout(timeoutId.current);
       setShowTooltip(true);
     };
-
-    const handleMouseLeave = () => {
-      timeoutId.current = setTimeout(() => {
-        setShowTooltip(false);
-      }, 300);
+    const onLeave = () => {
+      timeoutId.current = setTimeout(() => setShowTooltip(false), 300);
     };
-
-    const handleMobileClose = () => {
-      setShowTooltip(false);
-    };
-
-    useEffect(() => {
-      return () => {
-        if (timeoutId.current) {
-          clearTimeout(timeoutId.current);
-        }
-      };
-    }, []);
+    useEffect(
+      () => () => {
+        if (timeoutId.current) clearTimeout(timeoutId.current);
+      },
+      [],
+    );
 
     return (
-      <div
-        className="relative"
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-      >
+      <div className="relative" onMouseEnter={onEnter} onMouseLeave={onLeave}>
         <div className="bg-white dark:bg-gray-800 rounded-xl p-2.5 md:p-3 border border-gray-200 dark:border-gray-700 transition-all hover:-translate-y-0.5 hover:shadow-soft cursor-pointer">
           <div className="w-7 h-7 md:w-8 md:h-8 bg-red-100 dark:bg-red-900/30 rounded-lg flex items-center justify-center mb-1">
             <i className="fas fa-user-slash text-red-600 dark:text-red-400 text-xs md:text-sm"></i>
@@ -1183,10 +1109,8 @@ const Attendances = () => {
             Absent
           </div>
         </div>
-
         {showTooltip && count > 0 && (
-          <div className="hidden md:block absolute top-full left-1/2 transform -translate-x-1/2 mt-2 z-50 w-64 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 p-3">
-            <div className="absolute -top-1.5 left-1/2 transform -translate-x-1/2 rotate-45 w-3 h-3 bg-white dark:bg-gray-800 border-t border-l border-gray-200 dark:border-gray-700"></div>
+          <div className="hidden md:block absolute top-full left-1/2 -translate-x-1/2 mt-2 z-50 w-64 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 p-3">
             <TooltipCard
               title="Absent"
               employees={employees}
@@ -1195,27 +1119,24 @@ const Attendances = () => {
             />
           </div>
         )}
-
         {showTooltip && count > 0 && (
           <div
             className="md:hidden fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
-            onClick={handleMobileClose}
+            onClick={() => setShowTooltip(false)}
           >
             <div
               className="w-full bg-white dark:bg-gray-800 rounded-t-2xl shadow-2xl p-4 max-h-[60vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="w-12 h-1 bg-gray-300 dark:bg-gray-600 rounded-full mx-auto mb-4"></div>
-
               <TooltipCard
                 title="Absent"
                 employees={employees}
                 color="#ef4444"
                 icon="fa-user-slash"
               />
-
               <button
-                onClick={handleMobileClose}
+                onClick={() => setShowTooltip(false)}
                 className="mt-4 w-full py-2 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg text-sm font-medium"
               >
                 Close
@@ -1227,28 +1148,27 @@ const Attendances = () => {
     );
   };
 
-  // Month navigation
+  // ─── Month navigation ────────────────────────────────────────────────
   const goToPrevMonth = () => {
-    const newDate = new Date(selectedMonth);
-    newDate.setMonth(newDate.getMonth() - 1);
-    setSelectedMonth(newDate);
+    const d = new Date(selectedMonth);
+    d.setMonth(d.getMonth() - 1);
+    setSelectedMonth(d);
   };
-
   const goToNextMonth = () => {
-    const newDate = new Date(selectedMonth);
-    newDate.setMonth(newDate.getMonth() + 1);
-    setSelectedMonth(newDate);
+    const d = new Date(selectedMonth);
+    d.setMonth(d.getMonth() + 1);
+    setSelectedMonth(d);
   };
-
   const goToToday = () => {
-    const today = new Date();
-    setSelectedMonth(today);
-    setSelectedDate(today);
+    const t = new Date();
+    setSelectedMonth(t);
+    setSelectedDate(t);
   };
 
+  // ─── Render ──────────────────────────────────────────────────────────
   return (
     <div className="w-full overflow-x-hidden px-3 py-3 md:px-4 md:py-4">
-      {/* Compact Header */}
+      {/* Header */}
       <div className="flex flex-wrap justify-between items-center mb-3 md:mb-4 gap-2">
         <h2 className="text-base md:text-lg font-bold bg-gradient-to-r from-gray-800 to-green-600 dark:from-gray-200 dark:to-green-400 bg-clip-text text-transparent flex items-center gap-2">
           <i className="fas fa-calendar-alt text-green-500 text-sm"></i>
@@ -1268,7 +1188,7 @@ const Attendances = () => {
         </button>
       </div>
 
-      {/* Compact Stats Cards */}
+      {/* Stats */}
       <div className="stats-grid grid grid-cols-3 sm:grid-cols-5 gap-2 md:gap-3 mb-3 md:mb-4">
         <div className="bg-white dark:bg-gray-800 rounded-xl p-2 md:p-3 border border-gray-200 dark:border-gray-700">
           <div className="w-6 h-6 md:w-8 md:h-8 bg-green-100 dark:bg-green-900/30 rounded-lg flex items-center justify-center mb-0.5 md:mb-1">
@@ -1299,7 +1219,7 @@ const Attendances = () => {
         </div>
       </div>
 
-      {/* Calendar with Navigation */}
+      {/* Calendar */}
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
           <button
@@ -1542,7 +1462,7 @@ const Attendances = () => {
         )}
       </div>
 
-      {/* Compact Legend and Summary */}
+      {/* Tips */}
       <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-2">
         <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-2.5">
           <h4 className="text-[10px] font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
@@ -1551,12 +1471,15 @@ const Attendances = () => {
           <ul className="text-[8px] md:text-[9px] text-gray-600 dark:text-gray-400 space-y-0.5">
             <li>• Hover stats cards to see employee names</li>
             <li>• Click a day to view attendance details</li>
-            <li>• Use the buttons in the day modal to edit/delete records</li>
+            <li>
+              • Absent / Weekly Off / Holiday rows can be edited (to add
+              attendance) but not deleted
+            </li>
           </ul>
         </div>
       </div>
 
-      {/* Day Modal */}
+      {/* ─── Day Modal ────────────────────────────────────────────────── */}
       {showDayModal && (
         <div
           className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
@@ -1586,30 +1509,16 @@ const Attendances = () => {
 
             <div className="p-4 overflow-y-auto max-h-[70vh]">
               {(() => {
-                const presentStatuses = [
-                  "Present",
-                  "Full Day",
-                  "Half Day",
-                  "present",
-                  "full day",
-                  "half day",
-                ];
-                const presentRecords = dayData.filter((r) => {
-                  const status = getRecordStatus(r);
-                  return presentStatuses.some(
-                    (s) => status?.toLowerCase() === s.toLowerCase(),
-                  );
-                });
-                const otherRecords = dayData.filter((r) => {
-                  const status = getRecordStatus(r);
-                  return !presentStatuses.some(
-                    (s) => status?.toLowerCase() === s.toLowerCase(),
-                  );
-                });
+                const presentRecords = dayData.filter((r) =>
+                  isPresentStatus(getRecordStatus(r)),
+                );
+                const otherRecords = dayData.filter(
+                  (r) => !isPresentStatus(getRecordStatus(r)),
+                );
 
                 return (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* Left Column - Present */}
+                    {/* Present */}
                     <div>
                       <div className="flex items-center gap-2 mb-3">
                         <div className="w-1 h-5 bg-green-500 rounded-full"></div>
@@ -1632,6 +1541,7 @@ const Attendances = () => {
                               employees,
                             );
                             const initials = getInitials(employeeName);
+                            const deletable = isDeletableRecord(record);
 
                             return (
                               <div
@@ -1723,13 +1633,15 @@ const Attendances = () => {
                                   >
                                     <FileEdit size={13} />
                                   </button>
-                                  <button
-                                    onClick={() => openDeleteModal(record)}
-                                    className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition-colors"
-                                    title="Delete"
-                                  >
-                                    <Trash size={13} />
-                                  </button>
+                                  {deletable && (
+                                    <button
+                                      onClick={() => openDeleteModal(record)}
+                                      className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition-colors"
+                                      title="Delete"
+                                    >
+                                      <Trash size={13} />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -1743,7 +1655,7 @@ const Attendances = () => {
                       </div>
                     </div>
 
-                    {/* Right Column - Absent/Other */}
+                    {/* Absent / Other */}
                     <div>
                       <div className="flex items-center gap-2 mb-3">
                         <div className="w-1 h-5 bg-red-500 rounded-full"></div>
@@ -1851,18 +1763,13 @@ const Attendances = () => {
                                     onClick={() =>
                                       openEditAttendanceModal(record)
                                     }
-                                    className="p-1 rounded hover:bg-blue-100 dark:hover:bg-blue-900/30 text-blue-500 transition-colors"
-                                    title="Edit"
+                                    disabled={editFetching}
+                                    className="p-1 rounded hover:bg-blue-100 dark:hover:bg-blue-900/30 text-blue-500 transition-colors disabled:opacity-40"
+                                    title="Edit / Mark attendance"
                                   >
                                     <FileEdit size={13} />
                                   </button>
-                                  <button
-                                    onClick={() => openDeleteModal(record)}
-                                    className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition-colors"
-                                    title="Delete"
-                                  >
-                                    <Trash size={13} />
-                                  </button>
+                                  {/* No delete for absent rows */}
                                 </div>
                               </div>
                             );
@@ -1896,7 +1803,7 @@ const Attendances = () => {
         </div>
       )}
 
-      {/* Month Modal */}
+      {/* ─── Month Modal ──────────────────────────────────────────────── */}
       {showMonthModal && (
         <div
           className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
@@ -1982,6 +1889,7 @@ const Attendances = () => {
                       filteredMonthData.map((record, idx) => {
                         const status = getRecordStatus(record);
                         const statusColorClass = getStatusColorClass(status);
+                        const deletable = isDeletableRecord(record);
 
                         return (
                           <tr
@@ -2075,13 +1983,15 @@ const Attendances = () => {
                                 >
                                   <FileEdit size={12} />
                                 </button>
-                                <button
-                                  onClick={() => openDeleteModal(record)}
-                                  className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition-colors"
-                                  title="Delete"
-                                >
-                                  <Trash size={12} />
-                                </button>
+                                {deletable && (
+                                  <button
+                                    onClick={() => openDeleteModal(record)}
+                                    className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition-colors"
+                                    title="Delete"
+                                  >
+                                    <Trash size={12} />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -2125,6 +2035,7 @@ const Attendances = () => {
         </div>
       )}
 
+      {/* ─── Manual Add / Edit Modal ─────────────────────────────────── */}
       <ManualAttendanceModal
         isOpen={showManualModal || showEditModal}
         onClose={() => {
@@ -2139,7 +2050,6 @@ const Attendances = () => {
           showEditModal && selectedRecord
             ? {
                 ...selectedRecord,
-                // final resolution of employee_id against options
                 employee_id: (() => {
                   const candidates = [
                     selectedRecord.user?.id,
@@ -2147,6 +2057,7 @@ const Attendances = () => {
                     selectedRecord.userid,
                     selectedRecord.employee?.id,
                     selectedRecord.employee_id,
+                    selectedRecord.employee_code,
                   ].filter((v) => v !== null && v !== undefined && v !== "");
 
                   const matched =
@@ -2154,7 +2065,8 @@ const Attendances = () => {
                       candidates.some(
                         (c) =>
                           String(opt.id) === String(c) ||
-                          String(opt.user_id ?? "") === String(c),
+                          String(opt.user_id ?? "") === String(c) ||
+                          String(opt.code ?? "") === String(c),
                       ),
                     ) || null;
 
@@ -2178,7 +2090,6 @@ const Attendances = () => {
                   selectedRecord.punch_out && selectedRecord.punch_out !== "--"
                     ? selectedRecord.punch_out
                     : "",
-                reason: selectedRecord.reason || "",
                 location: selectedRecord.location || null,
                 timezone: selectedRecord.timezone || null,
                 project_times: selectedRecord.project_times || [],
@@ -2199,7 +2110,7 @@ const Attendances = () => {
         </div>
       )}
 
-      {/* Delete Confirm — keep this inline (simple) */}
+      {/* ─── Delete Confirm ─────────────────────────────────────────── */}
       {showDeleteModal && selectedRecord && (
         <div
           className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[60] flex items-center justify-center p-4"
