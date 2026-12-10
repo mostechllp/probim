@@ -396,7 +396,7 @@ const ManualAttendanceModal = ({
   const fetchProjects = async (empId) => {
     try {
       setLoadingProjects(true);
-      const res = await apiClient.get(`/employee/project-assignments/${empId}`);
+      const res = await apiClient.get(`/admin/attendance/project-assignments/${empId}`);
       let data = [];
       if (Array.isArray(res.data?.data?.projects))
         data = res.data.data.projects;
