@@ -776,15 +776,9 @@ const showAdminGraphs = isHR || isAdmin;
 
   const todayStr = getZonedNow(punchTz).dateStr; // e.g. 2026-12-08
 
-  const isPreviousDayAttendance =
-    !!attendanceDateStr && attendanceDateStr < todayStr;
-
-  const getStatusDisplay = () => {
+    const getStatusDisplay = () => {
     if (isActuallyPunchedIn) {
       return { text: "Punched In ✓", color: "text-green-500" };
-    }
-    if (isPreviousDayAttendance) {
-      return { text: "Not Punched In", color: "text-red-500" };
     }
     if (todayAttendance.punched_out === true) {
       return { text: "Punched Out ✓", color: "text-blue-500" };
@@ -794,25 +788,24 @@ const showAdminGraphs = isHR || isAdmin;
 
   const statusDisplay = getStatusDisplay();
 
-  const displayDate = new Date(
-    `${attendanceDateStr || todayStr}T12:00:00`,
-  ).toLocaleDateString("en-GB", {
+  // Always use today's date for the display
+  const displayDate = new Date().toLocaleDateString("en-GB", {
     weekday: "short",
     day: "2-digit",
     month: "short",
     year: "numeric",
   });
-
-  // Not punched in today, only an older record is present
-  const noPunchToday = isPreviousDayAttendance && !isActuallyPunchedIn;
-
-  // ─── PUNCH-IN TIMER ────────────────────────────────────────────────────
-  const punchInDate = useMemo(
-    () =>
-      parsePunchTime(displayPunchTime, attendanceDateStr || todayStr, punchTz),
-    [displayPunchTime, attendanceDateStr, todayStr, punchTz],
-  );
-
+    // ─── PUNCH-IN TIMER ────────────────────────────────────────────────────
+   // ─── PUNCH-IN TIMER ────────────────────────────────────────────────────
+  // Only parse punch time if the user is actually punched in today
+  const punchInDate = useMemo(() => {
+    if (!isActuallyPunchedIn) return null;
+    return parsePunchTime(
+      displayPunchTime,
+      todayStr, // Use today's date, not the previous day's
+      punchTz,
+    );
+  }, [isActuallyPunchedIn, displayPunchTime, todayStr, punchTz]);
   const [elapsed, setElapsed] = useState("00:00:00");
 
   useEffect(() => {
@@ -1608,7 +1601,7 @@ const showAdminGraphs = isHR || isAdmin;
       {/* Punch Card */}
       <div className="punch-card bg-[var(--surface)] border border-[var(--border)] rounded-xl p-3 flex flex-col md:flex-row justify-between items-center gap-3 mb-4">
         <div className="punch-stats flex gap-6 md:gap-8 flex-wrap justify-center">
-          {/* Date */}
+                    {/* Date */}
           <div className="punch-item text-center">
             <div className="punch-label text-[10px] text-[var(--muted)]">
               Date
@@ -1616,22 +1609,17 @@ const showAdminGraphs = isHR || isAdmin;
             <div className="punch-value text-sm font-semibold text-[var(--text)]">
               {displayDate}
             </div>
-            {isPreviousDayAttendance && (
-              <div className="mt-0.5 inline-block px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
-                {noPunchToday ? "Last record · Previous day" : "Previous day"}
-              </div>
-            )}
           </div>
 
           {/* Punch In */}
           <div className="punch-item text-center">
             <div className="punch-label text-[10px] text-[var(--muted)]">
-              {noPunchToday ? "Last Punch In" : "Punch In"}
+              Punch In
             </div>
             <div
               className={`punch-value text-xl font-bold ${
                 isActuallyPunchedIn ? "text-green-500" : "text-[var(--text)]"
-              } ${noPunchToday ? "opacity-60" : ""}`}
+              }`}
             >
               {punchInDate
                 ? punchInDate.toLocaleTimeString("en-US", {
@@ -1649,20 +1637,14 @@ const showAdminGraphs = isHR || isAdmin;
             )}
           </div>
 
-          {/* Timer (always visible, runs only when punched in) */}
+                   {/* Timer (always visible, runs only when punched in) */}
           <div className="punch-item text-center">
             <div className="punch-label text-[10px] text-[var(--muted)]">
-              {isActuallyPunchedIn && isPreviousDayAttendance
-                ? "Running since"
-                : "Working Time"}
+              Working Time
             </div>
             <div
               className={`punch-value text-xl font-bold font-mono tabular-nums ${
-                !isActuallyPunchedIn
-                  ? "text-[var(--muted)]"
-                  : isPreviousDayAttendance
-                    ? "text-amber-500"
-                    : "text-green-500"
+                !isActuallyPunchedIn ? "text-[var(--muted)]" : "text-green-500"
               }`}
             >
               {elapsed}
