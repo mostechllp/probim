@@ -34,6 +34,15 @@ export const TOKEN_KEYS = [
   "auth-token",
 ];
 
+const PUBLIC_AUTH_ENDPOINTS = [
+  "/auth/login",
+  "/auth/forgot-password",
+  "/auth/reset-password",
+];
+
+const isPublicAuthRequest = (url = "") =>
+  PUBLIC_AUTH_ENDPOINTS.some((endpoint) => url.includes(endpoint));
+
 /**
  * ============================================================
  * REFRESH CONFIGURATION
@@ -722,9 +731,9 @@ apiClient.interceptors.request.use(
       config.headers["Content-Type"] = "application/json";
     }
 
-    if (config.url?.includes("/auth/refresh")) {
-      return config;
-    }
+    if (config.url?.includes("/auth/refresh") || isPublicAuthRequest(config.url)) {
+  return config;
+}
 
     let token = getToken();
 
@@ -796,6 +805,11 @@ apiClient.interceptors.response.use(
     if (error.response.status !== 401) {
       return Promise.reject(error);
     }
+
+    // A 401 here means bad credentials or code, not an expired session
+if (isPublicAuthRequest(originalRequest.url)) {
+  return Promise.reject(error);
+}
 
     if (originalRequest.url?.includes("/auth/refresh")) {
       clearAuthAndRedirect();

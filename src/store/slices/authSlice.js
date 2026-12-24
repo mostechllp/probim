@@ -821,52 +821,36 @@ export const initializeAuth =
 // REQUEST PASSWORD RESET
 // ============================================================
 
-export const requestPasswordReset =
-  createAsyncThunk(
-    "auth/requestPasswordReset",
+export const requestPasswordReset = createAsyncThunk(
+  "auth/requestPasswordReset",
+  async ({ email }, { rejectWithValue }) => {
+    try {
+      const response = await apiClient.post("/auth/forgot-password", { email });
 
-    async (
-      { email },
-      { rejectWithValue }
-    ) => {
-      try {
-        const response =
-          await apiClient.post(
-            "/auth/forgot-password",
-            {
-              email,
-            }
-          );
-
-        if (
-          response.data?.status ===
-            "success" ||
-          response.data?.success
-        ) {
-          return {
-            message:
-              response.data?.message ||
-              "Password reset code sent to your email",
-          };
-        }
-
-        return rejectWithValue(
-          response.data?.message ||
-            "Failed to send reset code"
-        );
-      } catch (error) {
-        console.error(
-          "Request password reset error:",
-          error.response?.data
-        );
-
-        return rejectWithValue(
-          error.response?.data?.message ||
-            "Failed to send reset code. Please try again."
-        );
+      if (response.data?.status === "success" || response.data?.success) {
+        return {
+          message:
+            response.data?.message || "Password reset code sent to your email",
+        };
       }
+
+      return rejectWithValue(
+        response.data?.message || "Failed to send reset code"
+      );
+    } catch (error) {
+      const data = error.response?.data;
+
+      // Field errors first: { errors: { email: ["..."] } }
+      const fieldError = Object.values(data?.errors || {}).flat()[0];
+
+      return rejectWithValue(
+        fieldError ||
+          data?.message ||
+          "Failed to send reset code. Please try again."
+      );
     }
-  );
+  }
+);
 
 // ============================================================
 // RESET PASSWORD
