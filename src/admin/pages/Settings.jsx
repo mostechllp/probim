@@ -1,4 +1,4 @@
-// Settings.jsx - Using useSearchParams
+// Settings.jsx - with independently scrolling right content
 import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import ProfileTab from "../components/settings/ProfileTab";
@@ -6,14 +6,15 @@ import SecurityTab from "../components/settings/SecurityTab";
 import ThemeTab from "../components/settings/ThemeTab";
 import WorkingHoursTab from "../components/settings/WorkingHoursTab";
 import PublicHolidaysTab from "../components/settings/PublicHolidaysTab";
+import SubscriptionTab from "../components/settings/SubscriptionTab";
 
 const Settings = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  
-  // Get tab from URL query parameter or default to "profile"
+
+  const validTabs = ["profile", "security", "working-hours", "public-holidays", "subscription", "theme"];
+
   const getTabFromUrl = () => {
     const tab = searchParams.get("tab");
-    const validTabs = ["profile", "security", "working-hours", "public-holidays", "theme"];
     return tab && validTabs.includes(tab) ? tab : "profile";
   };
 
@@ -24,21 +25,19 @@ const Settings = () => {
     { id: "security", label: "Security", icon: "fas fa-lock", color: "green" },
     { id: "working-hours", label: "Working Hours", icon: "fas fa-clock", color: "purple" },
     { id: "public-holidays", label: "Public Holidays", icon: "fas fa-calendar-alt", color: "red" },
+    { id: "subscription", label: "Subscription", icon: "fas fa-credit-card", color: "green" },
     { id: "theme", label: "Others", icon: "fas fa-palette", color: "orange" },
   ];
 
-  // Update URL when tab changes
   const handleTabChange = (tabId) => {
     setActiveTab(tabId);
     setSearchParams({ tab: tabId });
   };
 
-  // Sync state with URL when back/forward buttons are used
   useEffect(() => {
     const tabFromUrl = getTabFromUrl();
-    if (tabFromUrl !== activeTab) {
-      setActiveTab(tabFromUrl);
-    }
+    if (tabFromUrl !== activeTab) setActiveTab(tabFromUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   const getColorClasses = (color, isActive) => {
@@ -61,15 +60,17 @@ const Settings = () => {
       security: "Password & security",
       "working-hours": "Manage working hours of employees",
       "public-holidays": "Manage public holidays",
+      subscription: "Plans, renewals & billing",
       theme: "Theme & appearance",
     };
     return descriptions[id] || "";
   };
 
   return (
-    <div className="w-full overflow-x-hidden px-4 md:px-6">
-      {/* Page Header */}
-      <div className="mb-4 md:mb-6">
+    /* Bounded height container: header stays, grid fills the rest */
+    <div className="w-full h-[calc(100dvh-4rem)] flex flex-col overflow-hidden px-4 md:px-6">
+      {/* Page Header — fixed, doesn't scroll */}
+      <div className="shrink-0 mb-4 md:mb-6">
         <h2 className="text-xl md:text-3xl font-bold bg-gradient-to-r from-gray-800 to-green-600 dark:from-gray-200 dark:to-green-400 bg-clip-text text-transparent">
           <i className="fas fa-sliders-h mr-2"></i> Settings
         </h2>
@@ -78,10 +79,11 @@ const Settings = () => {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Sidebar */}
-        <div className="lg:col-span-1">
-          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden">
+      {/* Two-column grid fills remaining height */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 gap-6 pb-4">
+        {/* Left Sidebar — pinned */}
+        <div className="lg:col-span-1 min-h-0">
+          <div className="h-full overflow-y-auto bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
@@ -113,13 +115,14 @@ const Settings = () => {
           </div>
         </div>
 
-        {/* Right Content */}
-        <div className="lg:col-span-2">
-          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4 md:p-6 shadow-soft">
+        {/* Right Content — its own scrollbar */}
+        <div className="lg:col-span-2 min-h-0">
+          <div className="h-full overflow-y-auto bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4 md:p-6 shadow-soft">
             {activeTab === "profile" && <ProfileTab />}
             {activeTab === "security" && <SecurityTab />}
             {activeTab === "working-hours" && <WorkingHoursTab />}
             {activeTab === "public-holidays" && <PublicHolidaysTab />}
+            {activeTab === "subscription" && <SubscriptionTab />}
             {activeTab === "theme" && <ThemeTab />}
           </div>
         </div>

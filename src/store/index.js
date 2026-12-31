@@ -29,6 +29,7 @@ import reportReducer from "../admin/store/slices/reportSlice";
 import publicHolidayReducer from "../admin/store/slices/publicHolidaySlice";
 import projectCostReducer from "../admin/store/slices/projectCostSlice";
 import timesheetReducer from "../admin/store/slices/timesheetSlice";
+import subscriptionReducer from "../admin/store/slices/subscriptionSlice";
 
 // Employee reducers
 import leavesReducer from "../employee/store/slices/leavesSlice";
@@ -74,6 +75,7 @@ export const store = configureStore({
     publicHolidays: publicHolidayReducer,
     projectCost: projectCostReducer,
     timesheets: timesheetReducer,
+    subscriptions: subscriptionReducer,
 
     // Employee
     EmpLeaves: leavesReducer,
